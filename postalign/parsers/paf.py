@@ -1,21 +1,19 @@
 from collections import defaultdict
 from collections.abc import Iterable
-from copy import deepcopy
 from typing import TextIO
 
 from pafpy import PafRecord, Strand  # type: ignore
 
-from ..models import Message, MessageLevel, NAPosition, PositionFlag, RefSeqPair, Sequence
+from ..models import Message, MessageLevel, NAPositionList, PositionFlag, RefSeqPair, Sequence
 from ..models.sequence import Position
 from ..utils.cigar import CIGAR
 from . import fasta
 
 
 def insert_unaligned_region(
-    reftext: list[NAPosition],
-    seqtext: list[NAPosition],
-    orig_seqtext: list[NAPosition],
-    seqtype: type[NAPosition],
+    reftext: NAPositionList,
+    seqtext: NAPositionList,
+    orig_seqtext: NAPositionList,
     align1_ref_end: int,
     align1_seq_end: int,
     align2_ref_start: int,
@@ -48,12 +46,17 @@ def insert_unaligned_region(
     if unaligned_ref_size == 0 and unaligned_seq_size == 0:
         return
 
-    reftext[align1_ref_end + offset : align1_ref_end + offset] = NAPosition.init_gaps(unaligned_seq_size)
+    insert_at: int = align1_ref_end + offset
+    reftext.splice(insert_at, insert_at, NAPositionList.init_gaps(unaligned_seq_size))
 
-    unaligneds: list[NAPosition] = deepcopy(orig_seqtext[align1_seq_end : align1_seq_end + unaligned_seq_size])
-    NAPosition.set_flag(unaligneds, PositionFlag.UNALIGNED)
+    unaligneds: NAPositionList = orig_seqtext[align1_seq_end:align2_seq_start]
+    unaligneds.set_flag(PositionFlag.UNALIGNED)
+    seqtext.splice(insert_at, insert_at, unaligneds)
 
-    seqtext[align1_ref_end + offset : align1_ref_end + offset] = unaligneds
+
+def range_mask(start: int, end: int) -> int:
+    """Set of the integers in ``range(start, end)``, as the bits of an int"""
+    return ((1 << (end - start)) - 1) << start
 
 
 def load(
@@ -105,14 +108,16 @@ def load(
                 seq.push_seqtext([], modtext='error()', start_offset=0),
             )
             continue
-        final_reftext: list[NAPosition] = list(refseq.seqtext)
-        final_seqtext: list[NAPosition] = NAPosition.init_gaps(len(final_reftext))
+        orig_reftext: NAPositionList = refseq.nas
+        orig_seqtext: NAPositionList = seq.nas
+        final_reftext: NAPositionList = orig_reftext[:]
+        final_seqtext: NAPositionList = NAPositionList.init_gaps(len(final_reftext))
         prev_ref_start: int = len(refseq)
         prev_seq_start: int = len(seq)
         ref_paf_params: list[str] = []
         seq_paf_params: list[str] = []
-        scanned_ref_range: set[int] = set()
-        scanned_seq_range: set[int] = set()
+        scanned_ref_range: int = 0
+        scanned_seq_range: int = 0
         for ref_start, ref_end, seq_start, seq_end, cigar_text in sorted(
             pafs, key=lambda x: (x[1], x[0]), reverse=True
         ):
@@ -122,8 +127,8 @@ def load(
             cigar_obj: CIGAR = CIGAR(ref_start, seq_start, cigar_text)
 
             # deal with alignment overlaps
-            ref_range = set(range(ref_start, ref_end))
-            seq_range = set(range(seq_start, seq_end))
+            ref_range = range_mask(ref_start, ref_end)
+            seq_range = range_mask(seq_start, seq_end)
 
             if seq_range & scanned_seq_range:
                 # same sequence is aligned again partially/fully, skip but warn
@@ -140,7 +145,7 @@ def load(
 
             if ref_range & scanned_ref_range:
                 # same reference is aligned again partially/fully
-                ref_range -= scanned_ref_range
+                ref_range &= ~scanned_ref_range
                 if not ref_range:
                     # whole ref_range has already been aligned previously,
                     # skip but warn
@@ -168,30 +173,25 @@ def load(
                         )
                     )
                     is_shrunken = True
-                    ref_end = max(ref_range) + 1
+                    ref_end = ref_range.bit_length()
                     cigar_obj = cigar_obj.shrink_by_ref(ref_end - ref_start)
                     cigar_text = cigar_obj.get_cigar_string()
 
             scanned_ref_range |= ref_range
             scanned_seq_range |= seq_range
 
-            reftext: list[NAPosition] = list(refseq.seqtext)
-            seqtext: list[NAPosition] = list(seq.seqtext)
-
-            reftext, seqtext = cigar_obj.get_alignment(reftext, seqtext, seqtype)
+            reftext, seqtext = cigar_obj.get_alignment(orig_reftext, orig_seqtext)
 
             if is_shrunken:
-                seq_end = seq_start + NAPosition.count_nongaps(seqtext)
+                seq_end = seq_start + seqtext.count_nongaps()
 
             ref_paf_params.append(f'{ref_start},{ref_end},{cigar_text}')
             seq_paf_params.append(f'{seq_start},{seq_end},{cigar_text}')
 
-            orig_seqtext: list[NAPosition] = list(seq.seqtext)
             insert_unaligned_region(
                 final_reftext,
                 final_seqtext,
                 orig_seqtext,
-                NAPosition,
                 ref_end,
                 seq_end,
                 prev_ref_start,
@@ -201,14 +201,13 @@ def load(
             prev_ref_start = ref_start
             prev_seq_start = seq_start
 
-            final_reftext[ref_start:ref_end] = reftext
-            final_seqtext[ref_start:ref_end] = seqtext
+            final_reftext.splice(ref_start, ref_end, reftext)
+            final_seqtext.splice(ref_start, ref_end, seqtext)
 
         insert_unaligned_region(
             final_reftext,
             final_seqtext,
             orig_seqtext,
-            NAPosition,
             0,
             0,
             prev_ref_start,
@@ -216,16 +215,10 @@ def load(
             2,
         )
 
-        aligned_positions: set[int] = set()
-        for pos in final_seqtext:
-            if not (pos.flag & PositionFlag.UNALIGNED) and pos.pos > -1:
-                aligned_positions.add(pos.pos)
-        for idx, pos in enumerate(final_seqtext):
-            # Mask positions that has been aligned but repeated used as
-            # unaligned. This is typically happened when sequence was
-            # incorrectly concatenated. e.g. RT + PR
-            if pos.flag & PositionFlag.UNALIGNED and pos.pos > -1 and pos.pos in aligned_positions:
-                final_seqtext[idx] = NAPosition.init_gaps(1)[0]
+        # Mask positions that has been aligned but repeated used as
+        # unaligned. This is typically happened when sequence was
+        # incorrectly concatenated. e.g. RT + PR
+        final_seqtext.mask_repeated(PositionFlag.UNALIGNED)
 
         yield (
             refseq.push_seqtext(

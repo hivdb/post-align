@@ -50,6 +50,14 @@ class Sequence(Generic[Position]):  # noqa: UP046
         self.modifiers_ = modifiers_
 
     @property
+    def nas(self: 'Sequence') -> NAPositionList:
+        """The nucleotides; an error for an amino acid sequence"""
+        st = self.seqtext
+        if isinstance(st, NAPositionList):
+            return st
+        raise TypeError('a nucleotide sequence is required')
+
+    @property
     def seqtext_as_str(self: 'Sequence') -> str:
         st = self.seqtext
         if isinstance(st, NAPositionList):

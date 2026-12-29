@@ -1,16 +1,15 @@
 //! Rust-backed NAPosition and AAPosition types exposed to Python via PyO3.
 
+use std::borrow::Cow;
+use std::collections::HashSet;
+
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyList, PySlice};
 
-/// Gap character constants (ASCII dash and dot).
-const GAP_DASH: u8 = b'-';
-const GAP_DOT: u8 = b'.';
+use crate::core::Na;
+use crate::scoring::{is_gap as is_gap_byte, GAP as GAP_DASH};
 
-#[inline]
-fn is_gap_byte(b: u8) -> bool {
-    b == GAP_DASH || b == GAP_DOT
-}
+const GAP: Na = Na { notation: GAP_DASH, pos: -1, flag: 0 };
 
 /// Clone helper for `Option<PyObject>`.  `Py::clone_ref` requires
 /// the GIL token, so we grab it ourselves.
@@ -107,6 +106,16 @@ impl NAPosition {
         self.clone()
     }
 
+    fn __deepcopy__(&self, memo: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let mut copied = self.clone();
+        if let Some(payload) = &self.payload {
+            let py = memo.py();
+            let deepcopy = py.import("copy")?.getattr("deepcopy")?;
+            copied.payload = Some(deepcopy.call1((payload, memo))?.unbind());
+        }
+        Ok(copied)
+    }
+
     // -- Class methods -------------------------------------------------------
 
     /// Create a list of gap NAPositions.
@@ -129,7 +138,7 @@ impl NAPosition {
     #[pyo3(signature = (seq_text, seq_payload=None))]
     fn init_from_bytes(
         _cls: &Bound<'_, pyo3::types::PyType>,
-        seq_text: &[u8],
+        seq_text: Cow<'_, [u8]>,
         seq_payload: Option<Vec<PyObject>>,
     ) -> Vec<NAPosition> {
         let upper: Vec<u8> = seq_text.iter().map(|b| b.to_ascii_uppercase()).collect();
@@ -503,15 +512,25 @@ impl NAPosition {
 }
 
 // ---------------------------------------------------------------------------
-// NAPositionList — Struct-of-Arrays container
+// NAPositionList
 // ---------------------------------------------------------------------------
+
+impl From<Na> for NAPosition {
+    fn from(na: Na) -> Self {
+        NAPosition {
+            notation: na.notation as i32,
+            pos: na.pos,
+            flag: na.flag,
+            is_gap: is_gap_byte(na.notation),
+            payload: None,
+        }
+    }
+}
 
 /// Iterator over `NAPositionList`, yielding `NAPosition` objects.
 #[pyclass(module = "postalign_rs")]
 pub struct NAPositionListIter {
-    notations: Vec<u8>,
-    positions: Vec<i32>,
-    flags: Vec<i32>,
+    list: Py<NAPositionList>,
     index: usize,
 }
 
@@ -521,174 +540,97 @@ impl NAPositionListIter {
         slf
     }
 
-    fn __next__(&mut self) -> Option<NAPosition> {
-        if self.index >= self.notations.len() {
-            return None;
-        }
-        let i = self.index;
+    fn __next__(&mut self, py: Python<'_>) -> Option<NAPosition> {
+        let na = self.list.borrow(py).nas.get(self.index).copied()?;
         self.index += 1;
-        Some(NAPosition {
-            notation: self.notations[i] as i32,
-            pos: self.positions[i],
-            flag: self.flags[i],
-            is_gap: is_gap_byte(self.notations[i]),
-            payload: None,
-        })
+        Some(na.into())
     }
 }
 
-/// Struct-of-Arrays container for nucleotide positions.
-///
-/// Stores `notations`, `positions`, and `flags` as contiguous Rust
-/// `Vec`s, enabling vectorized bulk operations without per-element
-/// Python object overhead.
+/// Sequence of nucleotide positions stored in one Rust vector.
 #[pyclass(module = "postalign_rs")]
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct NAPositionList {
-    pub notations: Vec<u8>,
-    pub positions: Vec<i32>,
-    pub flags: Vec<i32>,
+    pub nas: Vec<Na>,
 }
 
 #[pymethods]
 impl NAPositionList {
-    // -- Core dunder methods --------------------------------------------------
-
     #[new]
     fn new() -> Self {
-        NAPositionList {
-            notations: Vec::new(),
-            positions: Vec::new(),
-            flags: Vec::new(),
-        }
+        Self::default()
     }
 
     fn __len__(&self) -> usize {
-        self.notations.len()
+        self.nas.len()
     }
 
     fn __bool__(&self) -> bool {
-        !self.notations.is_empty()
+        !self.nas.is_empty()
     }
 
     fn __repr__(&self) -> String {
-        let len = self.notations.len();
+        let (len, s) = (self.nas.len(), self.as_str());
         if len <= 10 {
-            let s: String = self.notations.iter().map(|&b| b as char).collect();
             format!("NAPositionList({len}, '{s}')")
         } else {
-            let prefix: String = self.notations[..5].iter().map(|&b| b as char).collect();
-            let suffix: String =
-                self.notations[len - 5..].iter().map(|&b| b as char).collect();
+            let chars: Vec<char> = s.chars().collect();
+            let (prefix, suffix): (String, String) =
+                (chars[..5].iter().collect(), chars[len - 5..].iter().collect());
             format!("NAPositionList({len}, '{prefix}...{suffix}')")
         }
     }
 
     fn __getitem__(&self, py: Python<'_>, index: &Bound<'_, PyAny>) -> PyResult<PyObject> {
-        if let Ok(mut idx) = index.extract::<isize>() {
-            let len = self.notations.len() as isize;
-            if idx < 0 {
-                idx += len;
-            }
-            if idx < 0 || idx >= len {
-                return Err(pyo3::exceptions::PyIndexError::new_err(
-                    "index out of range",
-                ));
-            }
-            let i = idx as usize;
-            let na = NAPosition {
-                notation: self.notations[i] as i32,
-                pos: self.positions[i],
-                flag: self.flags[i],
-                is_gap: is_gap_byte(self.notations[i]),
-                payload: None,
+        if let Ok(slice) = index.downcast::<PySlice>() {
+            let range = slice.indices(self.nas.len() as isize)?;
+            let nas = if range.step == 1 {
+                let start = range.start as usize;
+                self.nas[start..(range.stop as usize).max(start)].to_vec()
+            } else {
+                (0..range.slicelength as isize)
+                    .map(|i| self.nas[(range.start + i * range.step) as usize])
+                    .collect()
             };
-            Ok(na.into_pyobject(py)?.into_any().unbind())
-        } else if let Ok(slice) = index.downcast::<PySlice>() {
-            let len = self.notations.len();
-            let indices = slice.indices(len as isize)?;
-            let mut notations = Vec::new();
-            let mut positions = Vec::new();
-            let mut flags = Vec::new();
-            let mut i = indices.start;
-            while (indices.step > 0 && i < indices.stop)
-                || (indices.step < 0 && i > indices.stop)
-            {
-                let idx = i as usize;
-                notations.push(self.notations[idx]);
-                positions.push(self.positions[idx]);
-                flags.push(self.flags[idx]);
-                i += indices.step;
-            }
-            let result = NAPositionList {
-                notations,
-                positions,
-                flags,
-            };
-            Ok(result.into_pyobject(py)?.into_any().unbind())
-        } else {
-            Err(pyo3::exceptions::PyTypeError::new_err(
-                "indices must be integers or slices",
-            ))
+            return Ok(NAPositionList { nas }.into_pyobject(py)?.into_any().unbind());
+        }
+        let Ok(idx) = index.extract::<isize>() else {
+            return Err(pyo3::exceptions::PyTypeError::new_err("indices must be integers or slices"));
+        };
+        let idx = if idx < 0 { idx + self.nas.len() as isize } else { idx };
+        match usize::try_from(idx).ok().and_then(|i| self.nas.get(i)) {
+            Some(&na) => Ok(NAPosition::from(na).into_pyobject(py)?.into_any().unbind()),
+            None => Err(pyo3::exceptions::PyIndexError::new_err("index out of range")),
         }
     }
 
-    fn __iter__(&self) -> NAPositionListIter {
-        NAPositionListIter {
-            notations: self.notations.clone(),
-            positions: self.positions.clone(),
-            flags: self.flags.clone(),
-            index: 0,
-        }
+    fn __iter__(slf: Py<Self>) -> NAPositionListIter {
+        NAPositionListIter { list: slf, index: 0 }
     }
 
     fn __add__(&self, other: &NAPositionList) -> NAPositionList {
-        let mut notations =
-            Vec::with_capacity(self.notations.len() + other.notations.len());
-        let mut positions =
-            Vec::with_capacity(self.positions.len() + other.positions.len());
-        let mut flags = Vec::with_capacity(self.flags.len() + other.flags.len());
-        notations.extend_from_slice(&self.notations);
-        notations.extend_from_slice(&other.notations);
-        positions.extend_from_slice(&self.positions);
-        positions.extend_from_slice(&other.positions);
-        flags.extend_from_slice(&self.flags);
-        flags.extend_from_slice(&other.flags);
-        NAPositionList {
-            notations,
-            positions,
-            flags,
-        }
+        NAPositionList { nas: [&self.nas[..], &other.nas].concat() }
     }
 
     // -- Constructors --------------------------------------------------------
 
-    /// Create from a byte sequence (replaces init_from_bytes).
+    /// Create from a byte sequence.
     #[classmethod]
-    fn from_bytes(
-        _cls: &Bound<'_, pyo3::types::PyType>,
-        seq_text: &[u8],
-    ) -> NAPositionList {
-        let len = seq_text.len();
-        let mut notations = Vec::with_capacity(len);
-        let mut positions = Vec::with_capacity(len);
-        let flags = vec![0i32; len];
-        let mut offset: i32 = 1;
-        for &b in seq_text {
-            let upper = b.to_ascii_uppercase();
-            notations.push(upper);
-            if is_gap_byte(upper) {
-                positions.push(-1);
-            } else {
-                positions.push(offset);
-                offset += 1;
-            }
-        }
-        NAPositionList {
-            notations,
-            positions,
-            flags,
-        }
+    fn from_bytes(_cls: &Bound<'_, pyo3::types::PyType>, seq_text: Cow<'_, [u8]>) -> NAPositionList {
+        let mut pos = 0;
+        let nas = seq_text
+            .iter()
+            .map(|b| {
+                let notation = b.to_ascii_uppercase();
+                if is_gap_byte(notation) {
+                    Na { notation, ..GAP }
+                } else {
+                    pos += 1;
+                    Na { notation, pos, flag: 0 }
+                }
+            })
+            .collect();
+        NAPositionList { nas }
     }
 
     /// Create from flat arrays.
@@ -699,291 +641,192 @@ impl NAPositionList {
         positions: Vec<i32>,
         flags: Vec<i32>,
     ) -> PyResult<NAPositionList> {
-        let len = notations.len();
-        if positions.len() != len || flags.len() != len {
+        if positions.len() != notations.len() || flags.len() != notations.len() {
             return Err(pyo3::exceptions::PyValueError::new_err(
                 "notations, positions, and flags must have equal length",
             ));
         }
-        Ok(NAPositionList {
-            notations,
-            positions,
-            flags,
-        })
+        let nas = notations
+            .into_iter()
+            .zip(positions)
+            .zip(flags)
+            .map(|((notation, pos), flag)| Na { notation, pos, flag })
+            .collect();
+        Ok(NAPositionList { nas })
     }
 
     /// Create a list of gap positions.
     #[classmethod]
-    #[pyo3(signature = (gaplen,))]
-    fn init_gaps(
-        _cls: &Bound<'_, pyo3::types::PyType>,
-        gaplen: usize,
-    ) -> NAPositionList {
-        NAPositionList {
-            notations: vec![GAP_DASH; gaplen],
-            positions: vec![-1; gaplen],
-            flags: vec![0; gaplen],
-        }
+    fn init_gaps(_cls: &Bound<'_, pyo3::types::PyType>, gaplen: usize) -> NAPositionList {
+        NAPositionList { nas: vec![GAP; gaplen] }
     }
 
     /// Convert from list[NAPosition] to NAPositionList.
     #[classmethod]
-    fn from_list(
-        _cls: &Bound<'_, pyo3::types::PyType>,
-        nas: &Bound<'_, PyList>,
-    ) -> PyResult<NAPositionList> {
-        let len = nas.len();
-        let mut notations = Vec::with_capacity(len);
-        let mut positions = Vec::with_capacity(len);
-        let mut flags = Vec::with_capacity(len);
-        for i in 0..len {
-            let na = nas.get_item(i)?.downcast_into::<NAPosition>()?;
-            let r = na.borrow();
-            notations.push(r.notation as u8);
-            positions.push(r.pos);
-            flags.push(r.flag);
-        }
-        Ok(NAPositionList {
-            notations,
-            positions,
-            flags,
-        })
+    fn from_list(_cls: &Bound<'_, pyo3::types::PyType>, nas: &Bound<'_, PyList>) -> PyResult<NAPositionList> {
+        let nas = nas
+            .iter()
+            .map(|na| {
+                let na = na.downcast::<NAPosition>()?.borrow();
+                Ok(Na { notation: na.notation as u8, pos: na.pos, flag: na.flag })
+            })
+            .collect::<PyResult<_>>()?;
+        Ok(NAPositionList { nas })
     }
 
     /// Convert to list[NAPosition].
     fn to_list(&self) -> Vec<NAPosition> {
-        (0..self.notations.len())
-            .map(|i| NAPosition {
-                notation: self.notations[i] as i32,
-                pos: self.positions[i],
-                flag: self.flags[i],
-                is_gap: is_gap_byte(self.notations[i]),
-                payload: None,
-            })
-            .collect()
+        self.nas.iter().map(|&na| na.into()).collect()
     }
 
     // -- Bulk read operations ------------------------------------------------
 
     fn count_gaps(&self) -> usize {
-        self.notations.iter().filter(|&&b| is_gap_byte(b)).count()
+        self.nas.iter().filter(|na| is_gap_byte(na.notation)).count()
     }
 
     fn count_nongaps(&self) -> usize {
-        self.notations
-            .iter()
-            .filter(|&&b| !is_gap_byte(b))
-            .count()
+        self.nas.len() - self.count_gaps()
     }
 
     fn any_has_gap(&self) -> bool {
-        self.notations.iter().any(|&b| is_gap_byte(b))
+        self.nas.iter().any(|na| is_gap_byte(na.notation))
     }
 
     fn all_have_gap(&self) -> bool {
-        self.notations.iter().all(|&b| is_gap_byte(b))
+        self.nas.iter().all(|na| is_gap_byte(na.notation))
     }
 
     fn any_has_flag(&self, flag: i32) -> bool {
-        self.flags.iter().any(|&f| (f & flag) != 0)
+        self.nas.iter().any(|na| na.flag & flag != 0)
     }
 
     fn all_have_flag(&self, flag: i32) -> bool {
-        self.flags.iter().all(|&f| (f & flag) != 0)
+        self.nas.iter().all(|na| na.flag & flag != 0)
     }
 
     fn as_bytes<'py>(&self, py: Python<'py>) -> Bound<'py, PyBytes> {
-        PyBytes::new(py, &self.notations)
+        let notations: Vec<u8> = self.nas.iter().map(|na| na.notation).collect();
+        PyBytes::new(py, &notations)
     }
 
     fn as_str(&self) -> String {
-        self.notations.iter().map(|&b| b as char).collect()
+        self.nas.iter().map(|na| na.notation as char).collect()
     }
 
-    // -- Bulk write ----------------------------------------------------------
+    /// Position of every element, -1 for gaps.
+    fn positions(&self) -> Vec<i32> {
+        self.nas.iter().map(|na| na.pos).collect()
+    }
+
+    /// Distinct notations that are not in `valid`, sorted.
+    fn invalid_notations<'py>(&self, py: Python<'py>, valid: &[u8]) -> Bound<'py, PyBytes> {
+        let mut seen = [false; 256];
+        for na in &self.nas {
+            seen[na.notation as usize] = true;
+        }
+        let invalids: Vec<u8> = (0..=255).filter(|b| seen[*b as usize] && !valid.contains(b)).collect();
+        PyBytes::new(py, &invalids)
+    }
+
+    /// Copy without the given notations.
+    fn without(&self, notations: &[u8]) -> NAPositionList {
+        let nas = self.nas.iter().filter(|na| !notations.contains(&na.notation)).copied().collect();
+        NAPositionList { nas }
+    }
+
+    fn remove_gaps(&self) -> NAPositionList {
+        self.without(b"-.")
+    }
+
+    // -- In-place changes ----------------------------------------------------
 
     /// Set flag (bitwise OR) on every element, in-place.
     fn set_flag(&mut self, flag: i32) {
-        for f in &mut self.flags {
-            *f |= flag;
+        for na in &mut self.nas {
+            na.flag |= flag;
+        }
+    }
+
+    /// Append all elements of `other`.
+    fn extend(&mut self, other: PyRef<'_, NAPositionList>) {
+        self.nas.extend_from_slice(&other.nas);
+    }
+
+    /// Replace elements `start..end` by `other`, like list slice assignment.
+    fn splice(&mut self, start: usize, end: usize, other: PyRef<'_, NAPositionList>) {
+        let start = start.min(self.nas.len());
+        let end = end.clamp(start, self.nas.len());
+        self.nas.splice(start..end, other.nas.iter().copied());
+    }
+
+    /// Replace flagged elements by gaps if an unflagged one has the same position.
+    fn mask_repeated(&mut self, flag: i32) {
+        if !self.any_has_flag(flag) {
+            return;
+        }
+        let kept: HashSet<i32> =
+            self.nas.iter().filter(|na| na.flag & flag == 0 && na.pos > -1).map(|na| na.pos).collect();
+        for na in &mut self.nas {
+            if na.flag & flag != 0 && na.pos > -1 && kept.contains(&na.pos) {
+                *na = GAP;
+            }
         }
     }
 
     // -- Index operations ----------------------------------------------------
 
     fn min_pos(&self) -> i32 {
-        for &p in &self.positions {
-            if p > 0 {
-                return p;
-            }
-        }
-        -1
+        self.nas.iter().map(|na| na.pos).find(|&p| p > 0).unwrap_or(-1)
     }
 
     fn max_pos(&self) -> i32 {
-        for &p in self.positions.iter().rev() {
-            if p > 0 {
-                return p;
-            }
-        }
-        -1
+        self.nas.iter().rev().map(|na| na.pos).find(|&p| p > 0).unwrap_or(-1)
     }
 
     #[pyo3(signature = (start=-1, stop=-1))]
-    fn min_nongap_index(&self, start: i32, stop: i32) -> i32 {
-        let len = self.positions.len() as i32;
-        for idx in 0..len {
-            if start > -1 && idx < start {
-                continue;
-            }
-            if stop > -1 && idx >= stop {
-                break;
-            }
-            if self.positions[idx as usize] > 0 {
-                return idx;
-            }
-        }
-        -1
+    fn min_nongap_index(&self, start: i64, stop: i64) -> i64 {
+        self.nongap_indices(start, stop).next().unwrap_or(-1)
     }
 
     #[pyo3(signature = (start=-1, stop=-1))]
-    fn max_nongap_index(&self, start: i32, stop: i32) -> i32 {
-        let len = self.positions.len() as i32;
-        for revidx in 0..len {
-            let idx = len - 1 - revidx;
-            if start > -1 && idx < start {
-                break;
-            }
-            if stop > -1 && idx >= stop {
-                continue;
-            }
-            if self.positions[idx as usize] > 0 {
-                return idx;
-            }
-        }
-        -1
+    fn max_nongap_index(&self, start: i64, stop: i64) -> i64 {
+        self.nongap_indices(start, stop).next_back().unwrap_or(-1)
     }
 
-    fn remove_gaps(&self) -> NAPositionList {
-        let len = self.notations.len();
-        let mut notations = Vec::with_capacity(len);
-        let mut positions = Vec::with_capacity(len);
-        let mut flags = Vec::with_capacity(len);
-        for i in 0..len {
-            if !is_gap_byte(self.notations[i]) {
-                notations.push(self.notations[i]);
-                positions.push(self.positions[i]);
-                flags.push(self.flags[i]);
-            }
-        }
-        NAPositionList {
-            notations,
-            positions,
-            flags,
-        }
-    }
-
+    /// Map a position range to an index range.
     #[pyo3(signature = (pos_start, pos_end, include_boundary_gaps=false))]
-    fn posrange2indexrange(
-        &self,
-        pos_start: i32,
-        pos_end: i32,
-        include_boundary_gaps: bool,
-    ) -> (usize, usize) {
-        let max_p = self._max_pos_inner();
-        let min_p = self._min_pos_inner();
-        if max_p < 0 || min_p < 0 {
+    fn posrange2indexrange(&self, pos_start: i32, pos_end: i32, include_boundary_gaps: bool) -> (usize, usize) {
+        let nongaps = || self.nas.iter().enumerate().filter(|(_, na)| na.pos > 0);
+        let (Some((first, first_na)), Some((last, last_na))) = (nongaps().next(), nongaps().next_back()) else {
             return (0, 0);
-        }
-
-        let idx_start: i64;
-        let idx_end: i64;
-
-        if pos_start > max_p {
-            let v = self._pos2index_last(max_p);
-            idx_start = v;
-            idx_end = v;
-        } else if pos_end < min_p {
-            let v = self._pos2index_first(min_p);
-            idx_start = v;
-            idx_end = v;
+        };
+        let (mut start, mut end) = if pos_start > last_na.pos {
+            (last, last)
+        } else if pos_end < first_na.pos {
+            (first, first)
         } else {
-            let ps = if min_p > pos_start { min_p } else { pos_start };
-            let pe = if max_p < pos_end { max_p } else { pos_end };
-
-            let mut is = -1i64;
-            for pos in ps..=pe {
-                is = self._pos2index_first(pos);
-                if is > -1 {
-                    break;
-                }
-            }
-            idx_start = is;
-
-            let mut ie = -1i64;
-            for pos in (ps..=pe).rev() {
-                let v = self._pos2index_last(pos);
-                if v > -1 {
-                    ie = v + 1;
-                    break;
-                }
-            }
-            idx_end = ie;
-        }
-
+            let start = nongaps().find(|(_, na)| na.pos >= pos_start).map_or(0, |(i, _)| i);
+            let end = nongaps().rfind(|(_, na)| na.pos <= pos_end).map_or(0, |(i, _)| i + 1);
+            (start, end)
+        };
         if include_boundary_gaps {
-            let n = self.notations.len() as i64;
-            let mut is = idx_start;
-            let mut ie = idx_end;
-            while is > 0 && is_gap_byte(self.notations[(is - 1) as usize]) {
-                is -= 1;
+            while start > 0 && is_gap_byte(self.nas[start - 1].notation) {
+                start -= 1;
             }
-            while ie < n && is_gap_byte(self.notations[ie as usize]) {
-                ie += 1;
+            while end < self.nas.len() && is_gap_byte(self.nas[end].notation) {
+                end += 1;
             }
-            (is as usize, ie as usize)
-        } else {
-            (idx_start as usize, idx_end as usize)
         }
+        (start, end)
     }
 }
 
-// Private helpers (not exposed to Python).
 impl NAPositionList {
-    fn _min_pos_inner(&self) -> i32 {
-        for &p in &self.positions {
-            if p > 0 {
-                return p;
-            }
-        }
-        -1
-    }
-
-    fn _max_pos_inner(&self) -> i32 {
-        for &p in self.positions.iter().rev() {
-            if p > 0 {
-                return p;
-            }
-        }
-        -1
-    }
-
-    fn _pos2index_first(&self, pos: i32) -> i64 {
-        for (idx, &p) in self.positions.iter().enumerate() {
-            if p == pos {
-                return idx as i64;
-            }
-        }
-        -1
-    }
-
-    fn _pos2index_last(&self, pos: i32) -> i64 {
-        for idx in (0..self.positions.len()).rev() {
-            if self.positions[idx] == pos {
-                return idx as i64;
-            }
-        }
-        -1
+    fn nongap_indices(&self, start: i64, stop: i64) -> impl DoubleEndedIterator<Item = i64> + '_ {
+        let len = self.nas.len() as i64;
+        let stop = if stop > -1 { stop.min(len) } else { len };
+        (start.max(0)..stop).filter(|&i| self.nas[i as usize].pos > 0)
     }
 }
 

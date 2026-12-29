@@ -16,36 +16,44 @@ configurable gap placement scoring.
 
 ### Generate paired codon / mutation report
 
+### Codon-align NGS short reads
+
+The same codon alignment runs on every read of a SAM file. Reads, gaps and
+options are handled by the same Rust code as complete sequences:
+
+```bash
+samtools view -h sample.bam | \
+  postalign -f SAM -i - -o - -r reference.fasta \
+    codon-alignment --min-gap-distance=15 790 2085 \
+    save-sam --threads 4 | \
+  samtools sort -o sample.codonaligned.bam
+```
+
+- `POS`, `CIGAR` and `NM` are updated. `MD`, `cs` and `cg` are dropped from
+  changed reads, because they no longer apply.
+- `PNEXT` and `TLEN` are not updated; run `samtools fixmate` if you need them.
+- Reads without insertion or deletion, and spliced (`N`) or padded (`P`)
+  reads, are copied unchanged.
+- `POS` can change, so sort the output again before indexing.
+- All alignments must be to the one reference sequence given with `-r`.
+
 ## Performance
 
-The codon alignment engine has been progressively optimized across five tiers:
+Measured on a 4-core cloud machine; "before" is the release used in
+production (8e2ee11, compiled with Cython).
 
-| Tier | Implementation | Throughput | Speedup vs T1 |
-|------|----------------|------------|----------------|
-| T1 | Python (original) | ~126 reads/sec | 1.0x |
-| T2 | Python (optimized) | ~162 reads/sec | 1.3x |
-| T3 | Cython (byte-array) | ~198 reads/sec | 1.6x |
-| T4 | Rust/PyO3 | ~728 reads/sec | 5.8x |
-| T5 | Rust optimized (single) | ~944 reads/sec | 7.5x |
-| T5 | Rust batch + rayon (8 cores) | ~5,081 reads/sec | ~5x vs T1×8¹ |
-
-¹ Fair comparison: T5 batch uses 8 cores via rayon. Comparing against
-T1 × 8 cores (theoretical ~1,008 reads/sec), the per-core speedup is ~5x.
-
-T5 optimizations include:
-- Precomputed 128×128 IUPAC nucleotide scoring table
-- Inline codon translation (zero heap allocation)
-- Incremental per-codon score caching
-- Pre-allocated SoA work buffers
-- Full boundary detection in Rust (Phase C)
-- Batch API with rayon parallelism (Phase D)
+| Input | Before | Now |
+|-------|--------|-----|
+| 100 HIV-1 *pol* sequences, including minimap2 | 7.9-8.6 s | 0.3 s |
+| 100 HIV-1 genomes, including minimap2 (about 3.5 s) | 15-16.6 s | 4.1 s |
+| 572,571 aligned reads, 180,848 with gaps (DRR030225) | not supported | 2.0 s (1 thread), 1.3 s (4 threads) |
 
 ## Development
 
 ### Prerequisites
 
 - Python >= 3.13
-- Rust toolchain (for T4/T5)
+- Rust toolchain (also needed by `pip install`, which compiles the Rust module)
 - pipenv
 
 ### Setup
@@ -54,21 +62,28 @@ T5 optimizations include:
 pipenv install --dev
 ```
 
-### Build extensions
+This also compiles the Rust module. Compile it again after a change in
+`rust_ext`:
 
 ```bash
-# Cython extensions (T2, T3)
-make build-ext
-
-# Rust extension (T4, T5)
-pipenv run maturin develop --release --manifest-path rust_ext/Cargo.toml
+make build-rust
 ```
+
+The Python backend (`codon-alignment --backend python`) is a readable
+reference of the algorithm. `make build-ext` compiles it with Cython.
 
 ### Run tests
 
 ```bash
 make test
 ```
+
+`tests/test_regression.py` compares both backends with results of the version
+in production: public GenBank sequences (HIV-1, HIV-2, HBV, SARS-CoV-2, Ebola
+virus), handmade edge cases, random cases, and public SRA reads. To add an edge
+case, add a line to `tests/regression/crafted_cases.py` and follow
+`tests/regression/generate.py`. Regenerate expected results only from a
+released version, never from the code under test.
 
 ### Run benchmarks
 

@@ -16,19 +16,13 @@ if 'build_ext' in sys.argv:
     from Cython.Build import cythonize  # type: ignore
     from setuptools.extension import Extension
 
+    # postalign.utils.iupac is left out on purpose: compiled by Cython 3, it
+    # changes some scores of ambiguous nucleotides.
     extensions = [
         # --- shared utilities ---
         Extension(
             name='postalign.utils.cigar',
             sources=['postalign/utils/cigar.py']
-        ),
-        Extension(
-            name='postalign.models.na_position',
-            sources=['postalign/models/na_position.py']
-        ),
-        Extension(
-            name='postalign.models._sequence',
-            sources=['postalign/models/_sequence.py']
         ),
         Extension(
             name='postalign.utils.group_by_codons',
@@ -42,19 +36,10 @@ if 'build_ext' in sys.argv:
             name='postalign.utils.blosum62',
             sources=['postalign/utils/blosum62.py']
         ),
-        Extension(
-            name='postalign.utils.iupac',
-            sources=['postalign/utils/iupac.py']
-        ),
         # --- codon alignment: Python/Cython backend ---
         Extension(
             name='postalign.processors.codon_alignment',
             sources=['postalign/processors/codon_alignment.py']
-        ),
-        # --- codon alignment: Rust wrapper (thin Python layer) ---
-        Extension(
-            name='postalign.processors.codon_alignment_rust',
-            sources=['postalign/processors/codon_alignment_rust.py']
         ),
     ]
     ext_modules = cythonize(

@@ -11,20 +11,22 @@ Algorithm overview
 2. **Codon grouping** — the reference and sequence are split into codon
    triples, and consecutive gap-containing codons are grouped.
 3. **Gap placement optimisation** — for each gap group the algorithm
-   searches every codon-aligned position (step 3) using a centre-expand
-   order starting from the original gap location.  At each candidate
+   searches every codon-aligned position (step 3).  At each candidate
    position a combined IUPAC + BLOSUM62 score is computed.  Precomputed
    other-side amino acids avoid redundant translation work.
 4. **Finalisation** — gaps inside sequence codons are moved to the codon
    end so downstream consumers always see gaps trailing the bases.
 
-Optimisations over the original implementation (D1-D4):
+Optimisations over the original implementation:
 - **D1** precomputed other-side amino acids,
-- **D2** fast-path when no gaps exist,
-- **D4** centre-expand search order with leftmost-index tie-breaking.
+- **D2** fast-path when no gaps exist.
+
+This backend is the readable reference for the Rust core.  Both must return
+the same alignment for every input; the test suite compares them.
 """
 
 import re
+import struct
 from collections.abc import Iterable
 from itertools import chain, groupby
 
@@ -34,7 +36,7 @@ import cython  # type: ignore
 from ..cli import cli
 from ..models import NAPosition, NAPositionList, RefSeqPair, Sequence
 from ..models.message import Message
-from ..processor import Processor, intermediate_processor
+from ..processor import CodonAlignmentParams, Processor, intermediate_processor
 from ..utils import find_codon_trim_slice, group_by_codons
 from ..utils.blosum62 import blosum62_score
 from ..utils.codonutils import translate_codons
@@ -214,6 +216,16 @@ def remove_redundant_gaps(
 # -----------------------------------------------------------------------
 
 
+def to_single(value: float) -> float:
+    """Round to single precision, as the compiled 0.1 releases did.
+
+    Scores of ambiguous nucleotides are fractions, so the rounding decides
+    which gap placements tie.  Without it some alignments would change.
+    """
+    single: float = struct.unpack('f', struct.pack('f', value))[0]
+    return single
+
+
 @cython.cfunc
 @cython.inline
 def calc_match_score_precomputed(
@@ -243,62 +255,14 @@ def calc_match_score_precomputed(
     myaas: list[bytes] = translate_codons(mynas)
     score: float = base_score
     for myna, otherna in zip(mynas, othernas, strict=False):
-        score += iupac_score(myna.notation, otherna.notation)
+        score += to_single(iupac_score(myna.notation, otherna.notation))
     for myaa, otheraa in zip(myaas, other_aas, strict=False):
-        score += blosum62_score(myaa, otheraa)
-    return score
+        score += to_single(blosum62_score(myaa, otheraa))
+    return to_single(score)
 
 
 # -----------------------------------------------------------------------
-# D4 — Centre-expand search order
-# -----------------------------------------------------------------------
-
-
-@cython.cfunc
-@cython.inline
-@cython.returns(list)
-def center_expand_positions(center: int, scanstart: int, mynas_len: int, step: int) -> list[int]:
-    """Generate search positions in centre-expand order.
-
-    Starting from *center* (snapped to the nearest *step*-aligned
-    position), positions are emitted outward in alternating
-    lower/higher order until all valid indices are covered.
-
-    Args:
-        center: Original gap index to expand from.
-        scanstart: Minimum valid index (3 for REFGAP, 0 for SEQGAP).
-        mynas_len: Length of the non-gap portion of the sequence.
-        step: Codon step size (always 3).
-
-    Returns:
-        Ordered list of candidate gap-insertion indices.
-    """
-    positions: list[int] = []
-    # Snap center to nearest valid step-aligned position
-    center = max(scanstart, ((center + step // 2) // step) * step)
-    if scanstart <= center <= mynas_len:
-        positions.append(center)
-
-    offset: int = step
-    while True:
-        added: bool = False
-        lo: int = center - offset
-        hi: int = center + offset
-        if lo >= scanstart:
-            positions.append(lo)
-            added = True
-        if hi <= mynas_len and hi != lo:
-            positions.append(hi)
-            added = True
-        if not added:
-            break
-        offset += step
-
-    return positions
-
-
-# -----------------------------------------------------------------------
-# D1 + D4 — Optimised find_best_matches
+# D1 — Optimised find_best_matches
 # -----------------------------------------------------------------------
 
 
@@ -316,9 +280,8 @@ def find_best_matches(
 ) -> list[NAPosition]:
     """Find the optimal gap insertion position.
 
-    Slides the gap block across every codon-aligned position using
-    centre-expand order (D4) and scores each candidate with
-    precomputed other-side amino acids (D1).
+    Slides the gap block across every codon-aligned position and scores
+    each candidate with precomputed other-side amino acids (D1).
 
     Tie-breaking priority (highest first):
     1. Codon-boundary insertion (``bp1_indices``) — +1 bonus.
@@ -352,10 +315,7 @@ def find_best_matches(
     # D1: Precompute other-side amino acids (they never change)
     other_aas: list[bytes] = translate_codons(othernas)
 
-    # D4: Search from original gap position outward
-    positions: list[int] = center_expand_positions(orig_gapidx, scanstart, mynas_len, 3)
-
-    for idx in positions:
+    for idx in range(scanstart, mynas_len + 1, 3):
         napos: int
         test_mynas = mynas[::]
         test_mynas[idx:idx] = mygap
@@ -892,7 +852,9 @@ def codon_alignment(
     else:
         _align_fn = codon_align
 
-    @intermediate_processor('codon-alignment')
+    params = CodonAlignmentParams(min_gap_distance, window_size, gap_placement_score, ref_start, ref_end)
+
+    @intermediate_processor('codon-alignment', codon_alignment_params=params)
     def processor(iterator: Iterable[RefSeqPair], messages: list[Message]) -> Iterable[RefSeqPair]:
         refseq: Sequence
         seq: Sequence

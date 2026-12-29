@@ -17,6 +17,7 @@ All commands use `pipenv run` internally. Run them via `make`:
 | `make test`            | Run test suite (`pytest tests/ -v`)              |
 | `make lint`            | Run `ruff check` + `mypy`                        |
 | `make format`          | Run `ruff format` + `ruff check --fix`           |
+| `make build-rust`      | Build the Rust extension (after changes in `rust_ext`) |
 | `make build-ext`       | Build Cython extensions                          |
 | `make benchmark`       | Run benchmarks, save JSON, generate charts       |
 | `make benchmark-report`| Re-generate charts from existing benchmark JSON  |

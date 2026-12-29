@@ -1,43 +1,36 @@
 import re
 
-import cython  # type: ignore
-
-from ..models import NAPosition
-from ..models.sequence import Position
+from ..models import NAPositionList
 
 CIGAR_PATTERN = re.compile(r'(\d+)([MNDI])')
 
 
-@cython.ccall
-@cython.returns(tuple)
 def _get_alignment(
-    cigar: 'CIGAR', refseq: list[NAPosition], seq: list[NAPosition], seqtype: type[Position]
-) -> tuple[list[NAPosition], list[NAPosition]]:
+    cigar: 'CIGAR', refseq: NAPositionList, seq: NAPositionList
+) -> tuple[NAPositionList, NAPositionList]:
     num: int
     op: str
-    aligned_refseq: list[NAPosition] = list(refseq[cigar.ref_start :])
-    aligned_seq: list[NAPosition] = list(seq[cigar.seq_start :])
-    offset: int = 0
+    aligned_refseq = NAPositionList()
+    aligned_seq = NAPositionList()
+    ref_offset: int = cigar.ref_start
+    seq_offset: int = cigar.seq_start
     for num, op in cigar.cigar_tuple:
-        if op == 'M':
-            offset += num
-        elif op in ('D', 'N'):
-            aligned_seq[offset:offset] = NAPosition.init_gaps(num)
-            offset += num
-        elif op == 'I':
-            aligned_refseq[offset:offset] = NAPosition.init_gaps(num)
-            offset += num
-    aligned_seq = aligned_seq[:offset]
-    aligned_refseq = aligned_refseq[:offset]
+        if op == 'I':
+            aligned_refseq.extend(NAPositionList.init_gaps(num))
+        else:
+            aligned_refseq.extend(refseq[ref_offset : ref_offset + num])
+            ref_offset += num
+        if op in ('D', 'N'):
+            aligned_seq.extend(NAPositionList.init_gaps(num))
+        else:
+            aligned_seq.extend(seq[seq_offset : seq_offset + num])
+            seq_offset += num
     if len(aligned_refseq) != len(aligned_seq):
-        raise ValueError(
-            f'Unmatched alignment length: {NAPosition.as_str(aligned_refseq)!r} and {NAPosition.as_str(aligned_seq)!r}'
-        )
+        raise ValueError(f'Unmatched alignment length: {aligned_refseq.as_str()!r} and {aligned_seq.as_str()!r}')
 
     return aligned_refseq, aligned_seq
 
 
-@cython.cclass
 class CIGAR:
     ref_start: int
     seq_start: int
@@ -70,13 +63,9 @@ class CIGAR:
         return CIGAR(self.ref_start, self.seq_start, new_string)
 
     def get_alignment(
-        self: 'CIGAR',
-        refseq: list[NAPosition],
-        seq: list[NAPosition],
-        seqtype: type[Position],
-    ) -> tuple[list[NAPosition], list[NAPosition]]:
-        alignment: tuple[list[NAPosition], list[NAPosition]] = _get_alignment(self, refseq, seq, seqtype)
-        return alignment
+        self: 'CIGAR', refseq: NAPositionList, seq: NAPositionList
+    ) -> tuple[NAPositionList, NAPositionList]:
+        return _get_alignment(self, refseq, seq)
 
     def __repr__(self: 'CIGAR') -> str:
         return f'<CIGAR {self.cigar_string!r} ref_start={self.ref_start!r} seq_start={self.seq_start!r}>'

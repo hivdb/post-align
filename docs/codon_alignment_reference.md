@@ -51,9 +51,8 @@ Main entry point for the **Python/Cython** backend.
 
 ### `codon_alignment_rust.codon_align`
 
-Identical signature and return type.  Internally marshals `NAPosition`
-lists to flat arrays, calls `postalign_rs.codon_align_full`, and
-reconstructs `Sequence` objects from the result.
+Identical signature and return type.  Passes the `NAPositionList` objects to
+`postalign_rs.codon_align` and wraps the result in `Sequence` objects.
 
 ---
 
@@ -79,7 +78,7 @@ reconstructs `Sequence` objects from the result.
 
 | Function | Description |
 |----------|-------------|
-| `_find_best_matches(mynas, othernas, bp1_indices, gap_type, gps, is_start, is_end)` | Try every codon-aligned position for the gap block using centre-expand order.  Compute IUPAC + BLOSUM62 score at each, apply GPS bonuses, select the best with tie-breaking. |
+| `_find_best_matches(mynas, othernas, bp1_indices, gap_type, gps, is_start, is_end)` | Try every codon-aligned position for the gap block from left to right.  Compute IUPAC + BLOSUM62 score at each, apply GPS bonuses, select the best with tie-breaking. |
 | `_paired_find_best_matches(refnas, seqnas, gap_type, gps, is_start, is_end)` | Compute `bp1_indices` then dispatch to `_find_best_matches` for the gapped side. |
 | `_adjust_gap_placement(refcodons, seqcodons, window_size, gps, is_start, is_end)` | Iterate gap groups, extend windows, call `_paired_find_best_matches`, splice results back. |
 
@@ -94,74 +93,25 @@ reconstructs `Sequence` objects from the result.
 
 ## Rust API (`postalign_rs`)
 
-All functions are exposed as a flat PyO3 module.
+| Function | Description |
+|----------|-------------|
+| `codon_align(refnas, seqnas, min_gap_distance, window_size, gps, ref_start, ref_end)` | Codon-align one pair.  Returns the new pair, or `None` if nothing changes. |
+| `codon_align_sam(input_fd, output_fd, refseq, steps, threads)` | Codon-align every read of a SAM stream, in parallel and in the input order.  `steps` are the options of the `codon-alignment` commands. |
+| `gene_reports_json(refnas, seqnas, genes, trim_flag)` | The `GeneReports` value of one `save-json` record. |
 
-### `postalign_rs.realign_gaps`
-
-Baseline Rust port of `realign_gaps`.  Same flat-array interface.
-
-### `postalign_rs.realign_gaps_optimized`
-
-Optimised Rust `realign_gaps` with:
-
-- **Compile-time IUPAC table** (`scoring::IUPAC_TABLE`, 128×128 `i32`
-  array built at `const` time).
-- **`InlineAA`** — stack-allocated `[u8; 4]` codon translation (no heap
-  per codon).
-- **Incremental per-codon score cache** — only recompute codons in the
-  changed range when the gap slides by one step.
-- **Centre-expand search** — start from the original gap position and
-  spiral outward, enabling early-exit heuristics in future.
-
-### `postalign_rs.codon_align_full`
-
-Full pipeline in Rust: boundary detection + `realign_gaps_optimized`.
-Returns `None` or `(idx_start, idx_end, ref_n, ref_p, ref_f, seq_n,
-seq_p, seq_f)`.
-
-### `postalign_rs.codon_align_batch`
-
-Batch API: accepts a Python list of 8-tuples, releases the GIL, and
-processes all pairs in parallel via **rayon**.  Returns a list of
-results matching `codon_align_full` output.
+Types are declared in `stubs/postalign_rs/__init__.pyi`.
 
 ---
 
 ## Rust Internals
 
-### `align.rs`
-
-| Item | Description |
+| File | Description |
 |------|-------------|
-| `NaPos` | `{notation: u8, pos: i32, flag: i32}` — mirrors `NAPosition`. |
-| `GapPlacementScore` | `{refgap, seqgap}` hash maps keyed by `(pos, gap_len)`. |
-| `gather_gaps` | Merge windows, remove redundant gaps, centre remaining gaps. |
-| `group_by_codons` | Split into codon groups by reference reading frame. |
-| `adjust_gap_placement` / `adjust_gap_placement_optimized` | Gap search using baseline / optimised scoring. |
-| `realign_gaps` / `realign_gaps_optimized` | Top-level orchestrators. |
-| `find_best_matches` / `find_best_matches_optimized` | Per-gap-group scoring loop (baseline / optimised). |
-| `center_expand_positions` | Generate search order spiralling outward from the original gap index. |
-
-### `scoring.rs`
-
-| Item | Description |
-|------|-------------|
-| `IUPAC_TABLE` | `[i32; 16384]` — compile-time IUPAC score × 1000.  Lookup: `iupac_score(a, b)`. |
-| `BLOSUM62_TABLE` | `[i8; 16384]` — compile-time BLOSUM62 lookup by ASCII byte. |
-| `InlineAA` | `{data: [u8; 4], len: u8}` — stack amino-acid set. |
-| `translate_codon_inline` | IUPAC-aware codon → `InlineAA` (handles gaps, frameshifts, ambiguity). |
-| `compute_full_score` | Full-window IUPAC + BLOSUM62 with per-codon vectors for caching. |
-| `recompute_codon_score` | Single-codon delta recomputation for incremental updates. |
-| `blosum62_score` / `blosum62_score_inline` | AA-pair scoring (Vec / InlineAA variants). |
-
-### `lib.rs`
-
-| Item | Description |
-|------|-------------|
-| `parse_gap_placement_score` | Python dict → `GapPlacementScore`. |
-| `posrange2indexrange` | Boundary detection with gap inclusion. |
-| `codon_align_core` | Pure-Rust pipeline (no PyO3 types) used by both single and batch APIs. |
-| `BatchInput` | Owned struct for rayon `Send + Sync` safety. |
+| `core.rs` | The algorithm, free of Python types: `codon_align`.  The only implementation, used for complete sequences and for short reads. |
+| `scoring.rs` | Compile-time IUPAC and BLOSUM62 tables, and scores of (ambiguous) codons. |
+| `reads.rs` | SAM records: build the pair from POS/CIGAR/SEQ, align, write POS/CIGAR/NM back. |
+| `report.rs` | JSON gene reports. |
+| `position.rs` | `NAPosition`, `NAPositionList`, `AAPosition`. |
 
 ---
 

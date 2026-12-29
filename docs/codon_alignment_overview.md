@@ -38,8 +38,8 @@ input pair (ref, seq)
   ┌──────────────┐
   │  Adjust Gap  │  For each contiguous run of gap-containing codons:
   │  Placement   │    1. Extend a flanking window (±window_size codons).
-  │              │    2. Try every codon-aligned position (centre-expand
-  │              │       search from the original gap location).
+  │              │    2. Try every codon-aligned position (left to
+  │              │       right).
   │              │    3. Score each candidate with IUPAC + BLOSUM62.
   │              │    4. Apply gap_placement_score bonuses.
   │              │    5. Break ties: codon-boundary > original > leftmost.
@@ -57,7 +57,7 @@ input pair (ref, seq)
 | Backend | Module | When to use |
 |---------|--------|-------------|
 | **Python/Cython** | `postalign.processors.codon_alignment` | Default for development, debugging, and when the Rust extension is unavailable. Compiled to C via Cython for ~2× speedup over pure Python. |
-| **Rust** | `postalign.processors.codon_alignment_rust` | Production workloads (NGS scale).  Same algorithm implemented entirely in Rust via PyO3 with additional optimisations (compile-time IUPAC table, stack-allocated amino-acid translation, incremental per-codon score cache). |
+| **Rust** | `postalign.processors.codon_alignment_rust` | Production workloads (NGS scale).  Same algorithm in Rust via PyO3.  All gap positions of a window are scored in one linear pass with prefix sums.  Also used for short reads (`save-sam`). |
 
 Select the backend at the CLI level:
 
@@ -105,9 +105,12 @@ score = base_gap_penalty
 | `gap_placement_score` | `--gap-placement-score` | `{}` | Per-position scoring overrides (see CLI `--help`). |
 | `ref_start` / `ref_end` | `--ref-start` / `--ref-end` | full range | Reference position range to process. |
 
+## Rounding
+
+The released Cython build returns scores as C `float` but sums them as
+`double`.  With ambiguous bases this decides some ties, so both backends round
+at the same places (`to_single` in Python, `f32` in Rust).
+
 ## Performance
 
-The Rust backend achieves **30–80× speedup** over pure Python on
-typical HIV sequences (~3 kb), and the batch API
-(`postalign_rs.codon_align_batch`) adds rayon-based parallelism for
-multi-read workloads.
+See the table in the [README](../README.md#performance).

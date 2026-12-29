@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Generic, TypeVar, overload
 
 _T = TypeVar('_T')
@@ -136,9 +137,16 @@ class NAPositionList:
     def as_bytes(self) -> bytes: ...
     def as_str(self) -> str: ...
 
+    def positions(self) -> list[int]: ...
+    def invalid_notations(self, valid: bytes) -> bytes: ...
+    def without(self, notations: bytes) -> NAPositionList: ...
+
     # -- Bulk write ---------------------------------------------------------
 
     def set_flag(self, flag: int) -> None: ...
+    def extend(self, other: NAPositionList) -> None: ...
+    def splice(self, start: int, end: int, other: NAPositionList) -> None: ...
+    def mask_repeated(self, flag: int) -> None: ...
 
     # -- Index operations ---------------------------------------------------
 
@@ -192,61 +200,25 @@ class AAPosition(Generic[_T]):
 
 
 def enumerate_seq_pos(seq_text: bytes) -> list[int]: ...
-def realign_gaps(
-    ref_notations: list[int],
-    ref_positions: list[int],
-    ref_flags: list[int],
-    seq_notations: list[int],
-    seq_positions: list[int],
-    seq_flags: list[int],
-    min_gap_distance: int,
-    window_size: int,
-    gap_placement_score: dict[int, dict[tuple[int, int], int]],
-    is_seq_start: bool,
-    is_seq_end: bool,
-) -> tuple[list[int], list[int], list[int], list[int], list[int], list[int]]: ...
-def realign_gaps_optimized(
-    ref_notations: list[int],
-    ref_positions: list[int],
-    ref_flags: list[int],
-    seq_notations: list[int],
-    seq_positions: list[int],
-    seq_flags: list[int],
-    min_gap_distance: int,
-    window_size: int,
-    gap_placement_score: dict[int, dict[tuple[int, int], int]],
-    is_seq_start: bool,
-    is_seq_end: bool,
-) -> tuple[list[int], list[int], list[int], list[int], list[int], list[int]]: ...
-def codon_align_full(
-    ref_notations: list[int],
-    ref_positions: list[int],
-    ref_flags: list[int],
-    seq_notations: list[int],
-    seq_positions: list[int],
-    seq_flags: list[int],
+def codon_align(
+    refnas: NAPositionList,
+    seqnas: NAPositionList,
     min_gap_distance: int,
     window_size: int,
     gap_placement_score: dict[int, dict[tuple[int, int], int]],
     ref_start: int,
     ref_end: int,
-) -> tuple[int, int, list[int], list[int], list[int], list[int], list[int], list[int]] | None: ...
-def codon_align_full_v2(
-    ref_nas: NAPositionList,
-    seq_nas: NAPositionList,
-    min_gap_distance: int,
-    window_size: int,
-    gap_placement_score: dict[int, dict[tuple[int, int], int]],
-    ref_start: int,
-    ref_end: int,
-) -> tuple[int, int, NAPositionList, NAPositionList] | None: ...
-def codon_align_batch(
-    items: list[
-        tuple[list[int], list[int], list[int], list[int], list[int], list[int], int, int]
-    ],
-    min_gap_distance: int,
-    window_size: int,
-    gap_placement_score: dict[int, dict[tuple[int, int], int]],
-) -> list[
-    tuple[int, int, list[int], list[int], list[int], list[int], list[int], list[int]] | None
-]: ...
+) -> tuple[NAPositionList, NAPositionList] | None: ...
+def codon_align_sam(
+    input_fd: int,
+    output_fd: int,
+    refseq: bytes,
+    steps: Sequence[tuple[int, int, dict[int, dict[tuple[int, int], int]], int, int]],
+    threads: int,
+) -> tuple[int, int, int]: ...
+def gene_reports_json(
+    refnas: NAPositionList,
+    seqnas: NAPositionList,
+    genes: list[tuple[str, list[tuple[int, int]]]],
+    trim_flag: int,
+) -> str: ...

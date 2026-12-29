@@ -30,10 +30,6 @@ def trim_by_ref() -> Processor[Iterable[RefSeqPair]]:
     @intermediate_processor('trim-by-ref')
     def processor(iterator: Iterable[RefSeqPair], messages: list[Message]) -> Iterable[RefSeqPair]:
         for refseq, seq in iterator:
-            if seq.seqtext == '':
-                # skip unaligned sequence
-                yield refseq, seq
-                continue
             sliceobj = find_trim_slice(refseq)
             refseq = refseq[sliceobj]
             seq = seq[sliceobj]
