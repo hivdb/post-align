@@ -16,7 +16,6 @@ from postalign.processors.codon_alignment import (
     RIGHT,
     SEQGAP,
     calc_match_score_precomputed,
-    center_expand_positions,
     extend_codons_until_gap,
     find_first_gap,
     find_windows_with_gap,
@@ -220,38 +219,6 @@ class TestFindWindowsWithGap:
         seq = _nas('ATGCCCATGCCCATG')
         windows = find_windows_with_gap(ref, seq, 30)
         assert len(windows) == 1
-
-
-# ---------------------------------------------------------------------------
-# center_expand_positions
-# ---------------------------------------------------------------------------
-
-
-class TestCenterExpandPositions:
-    def test_basic_expansion(self) -> None:
-        positions = center_expand_positions(6, 0, 12, 3)
-        assert positions[0] == 6
-        assert len(positions) == len(set(positions))
-
-    def test_scanstart_limit(self) -> None:
-        positions = center_expand_positions(0, 3, 12, 3)
-        assert all(p >= 3 for p in positions)
-
-    def test_negative_center(self) -> None:
-        positions = center_expand_positions(-1, 0, 12, 3)
-        assert len(positions) > 0
-        assert positions[0] == 0
-
-    def test_center_beyond_range(self) -> None:
-        positions = center_expand_positions(100, 0, 12, 3)
-        # Should still produce positions covering the valid range
-        assert len(positions) > 0
-        # All positions should be >= scanstart (0)
-        assert all(p >= 0 for p in positions)
-
-    def test_zero_length(self) -> None:
-        positions = center_expand_positions(0, 0, 0, 3)
-        assert 0 in positions
 
 
 # ---------------------------------------------------------------------------

@@ -1,20 +1,14 @@
 """Rust-accelerated codon alignment.
 
-Thin Python wrapper around the ``postalign_rs`` Rust extension.  The
-entire codon-alignment pipeline — boundary detection, gap gathering,
-incremental IUPAC + BLOSUM62 scoring with precomputed amino-acid
-tables, centre-expand search, and gap finalisation — runs in a single
-Rust call (``postalign_rs.codon_align_full``).
-
-This module exposes the same ``codon_align`` API as the pure-Python
-backend in ``codon_alignment`` so the two are interchangeable.
+Thin wrapper around ``postalign_rs.codon_align``.  It exposes the same
+``codon_align`` API as the pure-Python backend in ``codon_alignment`` so the
+two are interchangeable.  Short reads (``save-sam``) use the same Rust core.
 """
 
 import cython  # type: ignore
 import postalign_rs
 
 from ..models import RefSeqPair, Sequence
-from ..models.na_position import NAPositionList
 
 
 @cython.ccall
@@ -30,10 +24,6 @@ def codon_align(
 ) -> RefSeqPair:
     """Perform codon-aware gap realignment via the Rust backend.
 
-    Marshals ``NAPosition`` lists into flat arrays, delegates to
-    ``postalign_rs.codon_align_full``, and reconstructs the output
-    ``Sequence`` objects.
-
     Args:
         refseq: Reference ``Sequence`` object.
         seq: Target ``Sequence`` object.
@@ -46,16 +36,9 @@ def codon_align(
     Returns:
         Updated ``(refseq, seq)`` pair with codon-aligned gaps.
     """
-    reftext = refseq.seqtext
-    seqtext = seq.seqtext
-
-    if not isinstance(reftext, NAPositionList) or not isinstance(seqtext, NAPositionList):
-        raise TypeError('codon_align requires NAPositionList seqtext')
-
-    # Zero-copy: seqtext is already NAPositionList
-    result = postalign_rs.codon_align_full_v2(
-        reftext,
-        seqtext,
+    result = postalign_rs.codon_align(
+        refseq.nas,
+        seq.nas,
         min_gap_distance,
         window_size,
         gap_placement_score,
@@ -66,17 +49,6 @@ def codon_align(
     if result is None:
         return refseq, seq
 
-    (idx_start, idx_end, refnas, seqnas) = result
-
-    # NAPositionList slicing + concat — no per-element Python overhead
-    refseq = refseq.push_seqtext(
-        reftext[:idx_start] + refnas + reftext[idx_end:],
-        f'codonalign({ref_start},{ref_end})',
-        0,
-    )
-    seq = seq.push_seqtext(
-        seqtext[:idx_start] + seqnas + seqtext[idx_end:],
-        f'codonalign({ref_start},{ref_end})',
-        0,
-    )
-    return refseq, seq
+    refnas, seqnas = result
+    modtext = f'codonalign({ref_start},{ref_end})'
+    return refseq.push_seqtext(refnas, modtext, 0), seq.push_seqtext(seqnas, modtext, 0)

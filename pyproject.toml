@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools", "wheel", "cython>=3.0"]
+requires = ["setuptools>=74.1", "wheel", "cython>=3.0", "setuptools-rust>=1.11"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -49,6 +49,13 @@ postalign = "postalign.entry:cli"
 
 [tool.setuptools.packages.find]
 include = ["postalign*"]
+
+# installed next to the package, so that "pip install" is all a user needs
+[[tool.setuptools-rust.ext-modules]]
+target = "postalign_rs"
+path = "rust_ext/Cargo.toml"
+binding = "PyO3"
+debug = false
 
 [tool.setuptools.package-data]
 postalign = ["py.typed"]

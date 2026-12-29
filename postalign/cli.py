@@ -8,7 +8,7 @@ from .models.sequence import NAPosition, RefSeqPair, Sequence
 from .parsers import fasta, minimap2, msa, paf
 from .processor import Processor
 
-INPUT_FORMAT = ['MSA', 'PAF', 'MINIMAP2']
+INPUT_FORMAT = ['MSA', 'PAF', 'MINIMAP2', 'SAM']
 
 
 def reference_callback(ctx: click.Context, param: click.Option, value: str) -> TextIO | str:
@@ -164,6 +164,17 @@ def process_pipeline(
 
     if not nucleotides:
         raise click.ClickException('Amino acid sequences is not yet supported (--amino-acids)')
+
+    if alignment_format == 'SAM':
+        from .processors.save_sam import process_sam
+
+        if isinstance(reference, str):
+            raise click.ClickException('-r/--reference must be a FASTA file')
+        process_sam(processors, input_alignment, output, reference, verbose)
+        return
+
+    if any(processor.command_name == 'save-sam' for processor in processors):
+        raise click.ClickException("save-sam only works with -f/--alignment-format 'SAM'")
 
     if isinstance(reference, str):
         if alignment_format == 'MSA':

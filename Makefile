@@ -28,6 +28,9 @@ benchmark:  ## Run performance benchmarks (saves JSON + generates charts)
 benchmark-report:  ## Re-generate charts from existing benchmark JSON
 	pipenv run python benchmarks/generate_report.py
 
+build-rust:  ## Build the Rust extension
+	pipenv run pip install -e .
+
 build-ext:  ## Build Cython extensions
 	pipenv run python setup.py build_ext --inplace
 
@@ -68,5 +71,5 @@ dist/postalign_linux-amd64.tar.gz: dist/linux-amd64
 dist: dist/postalign_linux-amd64.tar.gz
 build: dist
 
-.PHONY: help install-dev test lint format benchmark benchmark-report build-ext clean \
+.PHONY: help install-dev test lint format benchmark benchmark-report build-ext build-rust clean \
 	build-docker-builder push-docker-builder
