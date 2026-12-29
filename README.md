@@ -92,6 +92,9 @@ case, add a line to `tests/regression/crafted_cases.py` and follow
 `tests/regression/generate.py`. Regenerate expected results only from a
 released version, never from the code under test.
 
+`tests/test_keep_frameshifts.py` covers `--keep-frameshifts`, with handmade cases
+and SRA reads of five platforms (`tests/regression/read_sets.py`).
+
 ### Run benchmarks
 
 ```bash

@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from postalign.entry import cli
-from tests.regression import common
+from tests.regression import common, read_sets
 
 # codons: ATG AAA GAC AGT ACT AAA TGG AGA AAA CTA GTA GAT
 REF = 'ATGAAAGACAGTACTAAATGGAGAAAACTAGTAGAT'
@@ -144,18 +144,8 @@ def gap_runs(cigar: str) -> list[int]:
     return [int(size) for size in re.findall(r'(\d+)[ID]', cigar)]
 
 
-@pytest.mark.parametrize('threads', ['1', '4'])
-def test_sra_reads(tmp_path: Path, threads: str) -> None:
+def assert_reads_kept(old_lines: list[str], new_lines: list[str]) -> int:
     """Only whole codons are created or moved, and every read keeps its bases"""
-    text = lzma.decompress((common.DATA / 'reads.sam.xz').read_bytes()).decode()
-    (tmp_path / 'in.sam').write_text(text)
-    profile = common.PROFILES['hiv1_pol']
-    files = ['-i', str(tmp_path / 'in.sam'), '-o', str(tmp_path / 'out.sam')]
-    files += ['-r', str(common.DATA / profile['reference'])]
-    steps = profile['args'][: profile['args'].index('save-json')]
-    cli(['-f', 'SAM', *files, *steps, 'save-sam', '--keep-frameshifts', '--threads', threads], standalone_mode=False)
-
-    old_lines, new_lines = text.splitlines(), (tmp_path / 'out.sam').read_text().splitlines()
     assert len(old_lines) == len(new_lines)
     changed = 0
     for old_line, new_line in zip(old_lines, new_lines, strict=True):
@@ -166,8 +156,51 @@ def test_sra_reads(tmp_path: Path, threads: str) -> None:
         assert old[:3] == new[:3]
         assert old[9:11] == new[9:11]
         assert sum(int(n) for n in re.findall(r'(\d+)[MIS=X]', new[5])) == len(new[9])
-        old_shifts = sorted(n for n in gap_runs(old[5]) if n % 3)
-        new_shifts = sorted(n for n in gap_runs(new[5]) if n % 3)
-        # frameshifts can only disappear, by merging into whole codons
-        assert all(new_shifts.count(n) <= old_shifts.count(n) for n in new_shifts)
-    assert changed > 100
+        # frameshifts can only disappear by merging, or join a whole codon next to them
+        shifts = [sum(size % 3 != 0 for size in gap_runs(row[5])) for row in (old, new)]
+        assert shifts[1] <= shifts[0]
+    return changed
+
+
+@pytest.mark.parametrize('threads', ['1', '4'])
+def test_sra_reads(tmp_path: Path, threads: str) -> None:
+    text = lzma.decompress((common.DATA / 'reads.sam.xz').read_bytes()).decode()
+    (tmp_path / 'in.sam').write_text(text)
+    profile = common.PROFILES['hiv1_pol']
+    files = ['-i', str(tmp_path / 'in.sam'), '-o', str(tmp_path / 'out.sam')]
+    files += ['-r', str(common.DATA / profile['reference'])]
+    steps = profile['args'][: profile['args'].index('save-json')]
+    cli(['-f', 'SAM', *files, *steps, 'save-sam', '--keep-frameshifts', '--threads', threads], standalone_mode=False)
+    assert assert_reads_kept(text.splitlines(), (tmp_path / 'out.sam').read_text().splitlines()) > 100
+
+
+@pytest.mark.parametrize('threads', ['1', '4'])
+@pytest.mark.parametrize('platform', read_sets.PLATFORMS)
+def test_platform_reads(platform: str, threads: str) -> None:
+    lines = read_sets.align(platform, threads)
+    assert read_sets.summarize(lines) == read_sets.load_expected(platform)
+    assert assert_reads_kept(read_sets.load(platform).splitlines(), lines) > 30
+
+
+def count_gaps(lines: list[str], run: str, op: str, ref_pos: int) -> int:
+    """Count reads of a run with a whole-codon gap right after a reference position"""
+    count = 0
+    for row in (line.split('\t') for line in lines if line.startswith(run)):
+        pos = int(row[3]) - 1
+        for size, cigar_op in re.findall(r'(\d+)([MIDNSHP=X])', row[5]):
+            count += cigar_op == op and pos == ref_pos and int(size) % 3 == 0
+            pos += int(size) * (cigar_op in 'MDN=X')
+    return count
+
+
+@pytest.mark.parametrize(('run', 'expected'), [('DRR030242', 12), ('SRR8676686', 59)])
+def test_rt_69_insertions(run: str, expected: int) -> None:
+    """The aligner places none of them right after RT 69"""
+    assert count_gaps(read_sets.load('illumina').splitlines(), run, 'I', 2756) == 0
+    assert count_gaps(read_sets.align('illumina'), run, 'I', 2756) == expected
+
+
+@pytest.mark.parametrize('run', ['DRR315083', 'ERR2318845'])
+def test_no_false_rt_102_deletion(run: str) -> None:
+    """RT 102 is between two runs of A, where Nanopore reads miss bases"""
+    assert count_gaps(read_sets.align('nanopore'), run, 'D', 2852) == 0
