@@ -1,14 +1,15 @@
 [build-system]
-requires = ["setuptools>=74.1", "wheel", "cython>=3.0", "setuptools-rust>=1.11"]
+requires = ["setuptools>=77", "cython>=3.0", "setuptools-rust>=1.11"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "post-align"
-version = "0.1.0"
+dynamic = ["version"]
 description = "A post alignment toolkit for refining pairwise/multiple alignment sequences."
 readme = "README.md"
-license = {text = "MIT"}
-requires-python = ">=3.13"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
 authors = [
     {name = "Philip Tzou", email = "philiptz@stanford.edu"},
 ]
@@ -16,10 +17,14 @@ classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Developers",
     "Intended Audience :: Science/Research",
-    "License :: OSI Approved :: MIT License",
-    "Operating System :: OS Independent",
-    "Programming Language :: Python",
+    "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Rust",
     "Topic :: Scientific/Engineering :: Bio-Informatics",
 ]
 dependencies = [
@@ -48,6 +53,9 @@ Homepage = "https://github.com/hivdb/post-align"
 [project.scripts]
 postalign = "postalign.entry:cli"
 
+[tool.setuptools.dynamic]
+version = {attr = "postalign.version.VERSION"}
+
 [tool.setuptools.packages.find]
 include = ["postalign*"]
 
@@ -58,11 +66,16 @@ path = "rust_ext/Cargo.toml"
 binding = "PyO3"
 debug = false
 
+# one wheel per platform for all Python versions; same version as the abi3
+# feature in rust_ext/Cargo.toml
+[tool.distutils.bdist_wheel]
+py-limited-api = "cp311"
+
 [tool.setuptools.package-data]
 postalign = ["py.typed"]
 
 [tool.mypy]
-python_version = "3.13"
+python_version = "3.11"
 mypy_path = "stubs"
 warn_return_any = true
 warn_unused_configs = true
@@ -75,7 +88,7 @@ disallow_incomplete_defs = true
 check_untyped_defs = true
 
 [tool.ruff]
-target-version = "py313"
+target-version = "py311"
 line-length = 120
 
 [tool.ruff.lint]
@@ -113,3 +126,14 @@ branch = true
 fail_under = 90
 show_missing = true
 skip_covered = true
+
+[tool.cibuildwheel]
+# the wheel is built once per platform, by the first, and tested with all
+build = ["cp311-*", "cp313-*", "cp314-*"]
+test-requires = ["pytest", "hypothesis"]
+test-sources = ["tests"]
+test-command = "python -m pytest tests -q"
+
+[tool.cibuildwheel.linux]
+before-all = "curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal"
+environment = {PATH = "$HOME/.cargo/bin:$PATH"}

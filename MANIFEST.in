@@ -1,0 +1,3 @@
+graft rust_ext/src
+include rust_ext/Cargo.toml rust_ext/Cargo.lock
+prune tests

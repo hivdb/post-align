@@ -340,17 +340,13 @@ impl NAPosition {
     }
 
     /// Return only non-gap elements (as references to existing objects).
-    ///
-    /// Uses `PyList::get_item_unchecked` + direct downcast pointer
-    /// access for maximum throughput on the filter loop.
     #[staticmethod]
     fn remove_gaps<'py>(nas: &Bound<'py, PyList>) -> PyResult<Bound<'py, PyList>> {
         let py = nas.py();
         let len = nas.len();
         let result = PyList::empty(py);
         for i in 0..len {
-            // SAFETY: i is in 0..len
-            let item = unsafe { nas.get_item_unchecked(i) };
+            let item = nas.get_item(i)?;
             let na: &Bound<'_, NAPosition> = item.downcast()?;
             if !na.borrow().is_gap {
                 result.append(&item)?;

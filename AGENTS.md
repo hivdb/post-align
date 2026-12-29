@@ -2,7 +2,7 @@
 
 ## Code Quality
 
-- **Strict ruff**: all code must pass `ruff check` and `ruff format` using the config in `pyproject.toml` `[tool.ruff]`. Target Python 3.13, line length 120, single-quote style.
+- **Strict ruff**: all code must pass `ruff check` and `ruff format` using the config in `pyproject.toml` `[tool.ruff]`. Support Python 3.11 and later (Sierra and codfreq run 3.11), line length 120, single-quote style.
 - **Strict mypy**: all code must pass `mypy` using the config in `pyproject.toml` `[tool.mypy]`. Every function must have complete type annotations. Use lowercase builtins (`list`, `dict`, `set`, `tuple`), `X | Y` unions, and `X | None` optionals — never import from `typing`.
 - **No `Any` or `object`** in type hints — always use explicit, concrete types. If a Rust/PyO3 extension type is involved, maintain a `.pyi` stub in `stubs/` so mypy resolves it properly.
 - Run `make lint` to verify both ruff and mypy before considering any change complete.

@@ -1,9 +1,11 @@
+from typing import TypeAlias
+
 import cython  # type: ignore
 
 from .aa_position import AAPosition
 from .na_position import NAPosition, NAPositionList
 
-type Position = NAPosition | AAPosition
+Position: TypeAlias = NAPosition | AAPosition
 
 
 class _SkipValidationSentinel:

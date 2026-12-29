@@ -2,6 +2,16 @@
 
 A post alignment toolkit for refining pairwise/multiple alignment sequences.
 
+## Installation
+
+```bash
+pip install post-align
+```
+
+Needs Python 3.11 or later, on Linux (glibc or Alpine) or macOS. Aligning
+sequences that are not aligned yet (`-f MINIMAP2`) also needs
+[minimap2](https://github.com/lh3/minimap2) on the `PATH`.
+
 ## Features
 
 ### Codon alignment
@@ -59,8 +69,8 @@ production (8e2ee11, compiled with Cython).
 
 ### Prerequisites
 
-- Python >= 3.13
-- Rust toolchain (also needed by `pip install`, which compiles the Rust module)
+- Python 3.13 (the package itself supports 3.11 and later)
+- Rust toolchain
 - pipenv
 
 ### Setup
@@ -100,3 +110,11 @@ and SRA reads of five platforms (`tests/regression/read_sets.py`).
 ```bash
 make benchmark
 ```
+
+### Release
+
+1. Change `VERSION` in `postalign/version.py` and merge it.
+2. Tag that commit and push the tag: `git tag v0.2.0 && git push origin v0.2.0`.
+
+GitHub Actions then builds the packages, runs the tests with each of them, and
+publishes them on PyPI (`.github/workflows/release.yml`).

@@ -6,7 +6,7 @@ from ..models import NAPositionList, Position, Sequence
 GAP_CHARS = b'.-'
 
 
-def load(fp: TextIO, seqtype: type[Position], *, remove_gaps: bool = False) -> Generator[Sequence]:
+def load(fp: TextIO, seqtype: type[Position], *, remove_gaps: bool = False) -> Generator[Sequence, None, None]:
     header: str = ''
     curseq: bytearray = bytearray()
     seqid: int = 0
