@@ -12,6 +12,9 @@ Needs Python 3.11 or later, on Linux (glibc or Alpine), macOS or Windows. Aligni
 sequences that are not aligned yet (`-f MINIMAP2`) also needs
 [minimap2](https://github.com/lh3/minimap2) on the `PATH`.
 
+minimap2 publishes no Windows program, but its source compiles on Windows with
+MinGW-w64 (`make CC=gcc`) and gives the same alignments as on Linux.
+
 ## Features
 
 ### Codon alignment
