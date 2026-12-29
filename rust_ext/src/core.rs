@@ -178,7 +178,8 @@ struct GapRun {
 /// Windows of nearby gaps that together insert and delete whole codons.
 ///
 /// The merged alignment also has to score about as well as the separate gaps,
-/// unless they are clearly one gap.
+/// unless they are clearly one gap.  Errors in the length of a homopolymer are
+/// not merged by score: two of them often add up to a codon by chance.
 /// Other gaps are in no window.
 fn gather_whole_codons(refnas: &[Na], seqnas: &[Na], min_gap_distance: i64) -> Vec<(usize, usize)> {
     let mut runs: Vec<GapRun> = Vec::new();
@@ -204,8 +205,11 @@ fn gather_whole_codons(refnas: &[Na], seqnas: &[Na], min_gap_distance: i64) -> V
             }
             lengths[runs[j].in_ref as usize] += runs[j].end - runs[j].start;
             if j > i && lengths[0] % 3 == 0 && lengths[1] % 3 == 0 {
+                let group = &runs[i..=j];
                 let columns = runs[i].start..runs[j].end;
-                if is_split_gap(&runs[i..=j]) || merges_well(&refnas[columns.clone()], &seqnas[columns], &runs[i..=j])
+                let is_slip = group.iter().any(|run| is_homopolymer_slip(refnas, seqnas, run));
+                if is_split_gap(group)
+                    || !is_slip && merges_well(&refnas[columns.clone()], &seqnas[columns], group)
                 {
                     best = j;
                 }
@@ -226,6 +230,25 @@ fn is_split_gap(runs: &[GapRun]) -> bool {
     runs.iter().all(|run| run.in_ref == runs[0].in_ref)
         && runs.iter().any(|run| run.end - run.start >= 3)
         && between <= 3
+}
+
+/// Whether a gap that is not whole codons only changes the length of a long run
+/// of one base, the most common error of Nanopore reads.
+fn is_homopolymer_slip(refnas: &[Na], seqnas: &[Na], run: &GapRun) -> bool {
+    // shorter runs would also keep real deletions from being merged
+    const MIN_LENGTH: usize = 6;
+
+    let gap_len = run.end - run.start;
+    let nas = if run.in_ref { seqnas } else { refnas };
+    let base = nas[run.start].notation;
+    if gap_len % 3 == 0 || nas[run.start..run.end].iter().any(|n| n.notation != base) {
+        return false;
+    }
+    // other gaps do not interrupt the homopolymer
+    let extends = |n: &&Na| n.is_gap() || n.notation == base;
+    let before = nas[..run.start].iter().rev().take_while(extends).filter(|n| !n.is_gap()).count();
+    let after = nas[run.end..].iter().take_while(extends).filter(|n| !n.is_gap()).count();
+    before + gap_len + after >= MIN_LENGTH
 }
 
 /// Whether one gap, or none, aligns the columns about as well as `runs`.

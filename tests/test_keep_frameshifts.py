@@ -12,15 +12,18 @@ from tests.regression import common
 
 # codons: ATG AAA GAC AGT ACT AAA TGG AGA AAA CTA GTA GAT
 REF = 'ATGAAAGACAGTACTAAATGGAGAAAACTAGTAGAT'
+# RT 98 to 109
+RT_98 = 'GCAGGGTTAAAAAAGAAAAAATCAGTAACAGTACTG'
 
 
 def realign(tmp_path: Path, ref: str, seq: str, *options: str) -> tuple[str, str]:
     """Send an alignment through a SAM file and return the new one"""
-    assert ref.replace('-', '') == REF
+    ref_bases = ref.replace('-', '')
+    assert ref_bases in (REF, RT_98)
     ops = ['I' if r == '-' else 'D' if s == '-' else 'M' for r, s in zip(ref, seq, strict=True)]
     cigar = ''.join(f'{len(list(run))}{op}' for op, run in groupby(ops))
     bases = seq.replace('-', '')
-    (tmp_path / 'ref.fa').write_text(f'>ref\n{REF}\n')
+    (tmp_path / 'ref.fa').write_text(f'>ref\n{ref_bases}\n')
     (tmp_path / 'in.sam').write_text(f'r1\t0\tref\t1\t60\t{cigar}\t*\t0\t0\t{bases}\t*\n')
     files = ['-i', str(tmp_path / 'in.sam'), '-o', str(tmp_path / 'out.sam'), '-r', str(tmp_path / 'ref.fa')]
     steps = ['codon-alignment', '--min-gap-distance=15', '1', '36']
@@ -31,7 +34,7 @@ def realign(tmp_path: Path, ref: str, seq: str, *options: str) -> tuple[str, str
     new_ref, new_seq, ref_idx, seq_idx = '', '', 0, 0
     for size, op in re.findall(r'(\d+)([MID])', fields[5]):
         n = int(size)
-        new_ref += '-' * n if op == 'I' else REF[ref_idx : ref_idx + n]
+        new_ref += '-' * n if op == 'I' else ref_bases[ref_idx : ref_idx + n]
         new_seq += '-' * n if op == 'D' else bases[seq_idx : seq_idx + n]
         ref_idx += n * (op != 'I')
         seq_idx += n * (op != 'D')
@@ -99,6 +102,13 @@ CASES = [
         ('ATGAAAGACAG---TACTAAATGGAGAAAACTAGTAGAT', 'ATGAAAGACAGTTCTACTAAATGGA-AAAACTAGTAGAT'),
         None,
         ('ATGAAAGACAGT---ACTAAATGGAGAAAACTAGTAGAT', 'ATGAAAGACAGTTCTACTAAATGGA-AAAACTAGTAGAT'),
+    ),
+    (
+        # Nanopore reads often miss bases of both runs of A: K102 is not deleted
+        'homopolymer_errors',
+        (RT_98, 'GCAGGGTT-AAAAAG--AAAATCAGTAACAGTACTG'),
+        None,
+        (RT_98, 'GCAGGGTT-AAAAAG--AAAATCAGTAACAGTACTG'),
     ),
 ]
 
