@@ -111,7 +111,8 @@ make benchmark
 
 ### Release
 
-1. Change `VERSION` in `postalign/version.py` and merge it.
+1. Change `VERSION` in `postalign/version.py`, describe the changes in
+   `CHANGELOG.md`, and merge both.
 2. Tag that commit and push the tag: `git tag v0.2.0 && git push origin v0.2.0`.
 
 GitHub Actions then builds the packages, runs the tests with each of them, and
