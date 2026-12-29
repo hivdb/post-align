@@ -22,6 +22,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 
 import common
+import pipeline_cases
 from crafted_cases import CASES
 
 from postalign.processors.codon_alignment import codon_align
@@ -31,6 +32,11 @@ def main(selected: list) -> None:
     if not selected or 'crafted' in selected:
         crafted = {case.name: common.align_case(codon_align, common.crafted_to_dict(case)) for case in CASES}
         (common.DATA / 'crafted.json').write_text(json.dumps(crafted, indent=1) + '\n')
+
+    if not selected or 'pipeline' in selected:
+        outputs = {case: common.run_pipeline(case) for case in pipeline_cases.CASES}
+        with lzma.open(common.DATA / 'pipeline.json.xz', 'wt') as fp:
+            json.dump(outputs, fp, indent=1)
 
     if not selected or 'random' in selected:
         cases = common.load_random_cases()
