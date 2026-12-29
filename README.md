@@ -34,6 +34,8 @@ samtools view -h sample.bam | \
   and a deleted base (two sequencing errors) cancel out, and the codons between
   them look mutated. With it, only whole codons are merged and moved, and other
   gaps stay where the aligner placed them.
+  Do not use it for Nanopore reads yet: their many base errors can add up to
+  deleted codons that are not real, such as at RT 102, next to a run of A.
 - `POS`, `CIGAR` and `NM` are updated. `MD`, `cs` and `cg` are dropped from
   changed reads, because they no longer apply.
 - `PNEXT` and `TLEN` are not updated; run `samtools fixmate` if you need them.
