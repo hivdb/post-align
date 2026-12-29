@@ -173,23 +173,29 @@ struct GapRun {
     in_ref: bool,
     start: usize,
     end: usize,
+    /// Bases of the reference codon that are before the gap.
+    frame: usize,
 }
 
 /// Windows of nearby gaps that together insert and delete whole codons.
 ///
 /// The merged alignment also has to score about as well as the separate gaps,
 /// unless they are clearly one gap.  Errors in the length of a homopolymer are
-/// not merged by score: two of them often add up to a codon by chance.
+/// not merged by score: two of them often add up to a codon by chance.  Gaps are
+/// not merged either if that makes a stop codon.
 /// Other gaps are in no window.
 fn gather_whole_codons(refnas: &[Na], seqnas: &[Na], min_gap_distance: i64) -> Vec<(usize, usize)> {
     let mut runs: Vec<GapRun> = Vec::new();
+    let mut n_ref_bases = 0;
     for (i, (r, s)) in refnas.iter().zip(seqnas).enumerate() {
+        let frame = n_ref_bases % 3;
+        n_ref_bases += !r.is_gap() as usize;
         if r.is_gap() == s.is_gap() {
             continue;
         }
         match runs.last_mut() {
             Some(run) if run.end == i && run.in_ref == r.is_gap() => run.end = i + 1,
-            _ => runs.push(GapRun { in_ref: r.is_gap(), start: i, end: i + 1 }),
+            _ => runs.push(GapRun { in_ref: r.is_gap(), start: i, end: i + 1, frame }),
         }
     }
     let is_close = |i: usize| (runs[i].start + 1 - runs[i - 1].end) as i64 <= min_gap_distance;
@@ -208,9 +214,9 @@ fn gather_whole_codons(refnas: &[Na], seqnas: &[Na], min_gap_distance: i64) -> V
                 let group = &runs[i..=j];
                 let columns = runs[i].start..runs[j].end;
                 let is_slip = group.iter().any(|run| is_homopolymer_slip(refnas, seqnas, run));
-                if is_split_gap(group)
-                    || !is_slip && merges_well(&refnas[columns.clone()], &seqnas[columns], group)
-                {
+                let is_good = is_split_gap(group)
+                    || !is_slip && merges_well(&refnas[columns.clone()], &seqnas[columns], group);
+                if is_good && !creates_stop(refnas, seqnas, group) {
                     best = j;
                 }
             }
@@ -249,6 +255,44 @@ fn is_homopolymer_slip(refnas: &[Na], seqnas: &[Na], run: &GapRun) -> bool {
     let before = nas[..run.start].iter().rev().take_while(extends).filter(|n| !n.is_gap()).count();
     let after = nas[run.end..].iter().take_while(extends).filter(|n| !n.is_gap()).count();
     before + gap_len + after >= MIN_LENGTH
+}
+
+/// Whether the read gets a stop codon by merging `runs`.
+///
+/// The merged gap goes to a codon boundary, so the codons are the bases of the
+/// read taken in threes, wherever it is placed.  A stop codon that the read has
+/// in the present alignment, or that the reference has here, does not count.
+fn creates_stop(refnas: &[Na], seqnas: &[Na], runs: &[GapRun]) -> bool {
+    let is_stop = |nas: &[Na], codon: [usize; 3]| {
+        matches!(&codon.map(|i| nas[i].notation.to_ascii_uppercase()), b"TAA" | b"TAG" | b"TGA")
+    };
+    let codons = |nas: &[Na], start: usize, end: usize| {
+        let mut bases = (start..nas.len()).filter(|&i| !nas[i].is_gap());
+        let mut codons = Vec::new();
+        while let (Some(a), Some(b), Some(c)) = (bases.next(), bases.next(), bases.next()) {
+            if a >= end {
+                break;
+            }
+            codons.push([a, b, c]);
+        }
+        codons
+    };
+
+    // begin at the reference codon with the first gap
+    let (mut start, mut frame) = (runs[0].start, runs[0].frame);
+    while frame > 0 {
+        start -= 1;
+        frame -= !refnas[start].is_gap() as usize;
+    }
+    let end = runs[runs.len() - 1].end;
+    let ref_codons = codons(refnas, start, end);
+    if ref_codons.iter().any(|&codon| is_stop(refnas, codon)) {
+        return false;
+    }
+    codons(seqnas, start, end).iter().any(|&codon| {
+        let is_present = codon[2] - codon[0] == 2 && ref_codons.contains(&codon);
+        is_stop(seqnas, codon) && !is_present
+    })
 }
 
 /// Whether one gap, or none, aligns the columns about as well as `runs`.

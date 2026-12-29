@@ -110,6 +110,20 @@ CASES = [
         None,
         (RT_98, 'GCAGGGTT-AAAAAG--AAAATCAGTAACAGTACTG'),
     ),
+    (
+        # merging both gaps would turn AAA into the stop codon TAA
+        'errors_that_would_make_a_stop_codon',
+        (REF, 'ATGAAAGACAGT--TAA-TGGAGAAAACTAGTAGAT'),
+        (REF, 'ATGAAAGACAGT---TAATGGAGAAAACTAGTAGAT'),
+        (REF, 'ATGAAAGACAGT--TAA-TGGAGAAAACTAGTAGAT'),
+    ),
+    (
+        # a stop codon that the read already has stays, and so does the merge
+        'real_stop_codon_between_deleted_codons',
+        (REF, 'ATGAAA---TGA---AAATGGAGAAAACTAGTAGAT'),
+        (REF, 'ATGAAA------TGAAAATGGAGAAAACTAGTAGAT'),
+        (REF, 'ATGAAA------TGAAAATGGAGAAAACTAGTAGAT'),
+    ),
 ]
 
 
