@@ -25,10 +25,15 @@ options are handled by the same Rust code as complete sequences:
 samtools view -h sample.bam | \
   postalign -f SAM -i - -o - -r reference.fasta \
     codon-alignment --min-gap-distance=15 790 2085 \
-    save-sam --threads 4 | \
+    save-sam --keep-frameshifts --threads 4 | \
   samtools sort -o sample.codonaligned.bam
 ```
 
+- Add `--keep-frameshifts` to `save-sam` for sequencing reads. Without it, reads
+  follow the rules for complete sequences, which merge nearby gaps: an inserted
+  and a deleted base (two sequencing errors) cancel out, and the codons between
+  them look mutated. With it, only whole codons are merged and moved, and other
+  gaps stay where the aligner placed them.
 - `POS`, `CIGAR` and `NM` are updated. `MD`, `cs` and `cg` are dropped from
   changed reads, because they no longer apply.
 - `PNEXT` and `TLEN` are not updated; run `samtools fixmate` if you need them.
