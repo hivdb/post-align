@@ -20,7 +20,7 @@ class CodonAlignmentParams(NamedTuple):
     ref_end: int
 
 
-class Processor(Generic[ReturnType]):  # noqa: UP046
+class Processor(Generic[ReturnType]):
     command_name: str
     is_output_command: bool
     codon_alignment_params: CodonAlignmentParams | None

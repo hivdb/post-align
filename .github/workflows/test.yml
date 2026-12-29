@@ -3,7 +3,7 @@ name: Test
 on:
   pull_request:
   push:
-    branches: [master, performance]
+    branches: [master]
 
 permissions:
   contents: read
@@ -22,10 +22,10 @@ jobs:
         with:
           python-version: '3.13'
       # Rust is part of the runner image
-      - run: pip install pipenv
+      - run: pip install uv
       - run: make install-dev
       - run: make lint
-      - run: pipenv run ruff format --check postalign/ tests/
+      - run: uv run ruff format --check postalign/ tests/
       - run: make test
       - run: cargo test --release --no-default-features
         working-directory: rust_ext
@@ -40,6 +40,6 @@ jobs:
           python-version: '3.13'
       - run: rustup component add llvm-tools-preview
       - run: cargo install cargo-llvm-cov --version 0.9.4 --locked
-      - run: pip install pipenv
+      - run: pip install uv
       - run: make install-dev
       - run: make coverage

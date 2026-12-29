@@ -24,7 +24,7 @@ def realign(tmp_path: Path, ref: str, seq: str, *options: str) -> tuple[str, str
     cigar = ''.join(f'{len(list(run))}{op}' for op, run in groupby(ops))
     bases = seq.replace('-', '')
     (tmp_path / 'ref.fa').write_text(f'>ref\n{ref_bases}\n')
-    (tmp_path / 'in.sam').write_text(f'r1\t0\tref\t1\t60\t{cigar}\t*\t0\t0\t{bases}\t*\n')
+    (tmp_path / 'in.sam').write_text(f'r1\t0\tref\t1\t60\t{cigar}\t*\t0\t0\t{bases}\t*\n', newline='\n')
     files = ['-i', str(tmp_path / 'in.sam'), '-o', str(tmp_path / 'out.sam'), '-r', str(tmp_path / 'ref.fa')]
     steps = ['codon-alignment', '--min-gap-distance=15', '1', '36']
     cli(['-f', 'SAM', *files, *steps, 'save-sam', *options], standalone_mode=False)
@@ -165,7 +165,7 @@ def assert_reads_kept(old_lines: list[str], new_lines: list[str]) -> int:
 @pytest.mark.parametrize('threads', ['1', '4'])
 def test_sra_reads(tmp_path: Path, threads: str) -> None:
     text = lzma.decompress((common.DATA / 'reads.sam.xz').read_bytes()).decode()
-    (tmp_path / 'in.sam').write_text(text)
+    (tmp_path / 'in.sam').write_text(text, newline='\n')
     profile = common.PROFILES['hiv1_pol']
     files = ['-i', str(tmp_path / 'in.sam'), '-o', str(tmp_path / 'out.sam')]
     files += ['-r', str(common.DATA / profile['reference'])]

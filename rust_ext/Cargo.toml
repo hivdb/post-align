@@ -8,7 +8,7 @@ name = "postalign_rs"
 crate-type = ["cdylib"]
 
 [dependencies]
-pyo3 = { version = "0.23" }
+pyo3 = { version = "0.23", features = ["abi3-py311"] }
 rayon = "1.10"
 memchr = "2"
 

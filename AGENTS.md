@@ -1,19 +1,35 @@
 # Agent Rules for post-align
 
+HIV bioinformatics toolkit that refines pairwise and multiple alignments, with codon-aware gap placement scored by BLOSUM62 and IUPAC codes.
+
+## Architecture
+
+- **Pipeline**: CLI commands are chained processors (`postalign/processor.py`). Intermediate processors yield `Iterable[RefSeqPair]`, output processors yield `Iterable[str]`.
+- **`RefSeqPair`**: `tuple[Sequence, Sequence]`, the reference and the sequence aligned to it.
+- **`Sequence`** (`postalign/models/sequence.py`): nucleotides in an `NAPositionList`, with the history of modifiers.
+- **`NAPosition`, `NAPositionList`**: one nucleotide (`notation`, `pos`, `flag`, `is_gap`, `payload`) and a list of them, both written in Rust (`rust_ext/src/position.rs`).
+- **Codon alignment**: the main algorithm. Sequences and short reads (`save-sam`) share one Rust implementation, `rust_ext/src/core.rs`. `postalign/processors/codon_alignment.py` is a readable Python reference with the same `codon_align()` API; both must give the same results.
+- **Cython**: hot functions in Python carry `@cython.*` decorators for optional compilation. Without compilation they do nothing.
+
 ## Code Quality
 
-- **Strict ruff**: all code must pass `ruff check` and `ruff format` using the config in `pyproject.toml` `[tool.ruff]`. Target Python 3.13, line length 120, single-quote style.
+- **Strict ruff**: all code must pass `ruff check` and `ruff format` using the config in `pyproject.toml` `[tool.ruff]`. Support Python 3.11 and later (Sierra and codfreq run 3.11), line length 120, single-quote style.
 - **Strict mypy**: all code must pass `mypy` using the config in `pyproject.toml` `[tool.mypy]`. Every function must have complete type annotations. Use lowercase builtins (`list`, `dict`, `set`, `tuple`), `X | Y` unions, and `X | None` optionals — never import from `typing`.
 - **No `Any` or `object`** in type hints — always use explicit, concrete types. If a Rust/PyO3 extension type is involved, maintain a `.pyi` stub in `stubs/` so mypy resolves it properly.
 - Run `make lint` to verify both ruff and mypy before considering any change complete.
 
+## Dependencies
+
+- **uv** is the only dependency manager: `uv sync` and `uv run`. There is no `requirements.txt`.
+- Runtime dependencies are in `pyproject.toml` `[project.dependencies]`, development ones in `[dependency-groups]`. `uv.lock` pins both.
+
 ## Common Commands
 
-All commands use `pipenv run` internally. Run them via `make`:
+All commands use `uv run` internally. Run them via `make`:
 
 | Command                | Description                                      |
 |------------------------|--------------------------------------------------|
-| `make install-dev`     | Install dev dependencies via pipenv              |
+| `make install-dev`     | Install dependencies with uv, compile Rust       |
 | `make test`            | Run test suite (`pytest tests/ -v`)              |
 | `make coverage`        | Test coverage of Python and Rust, fails below 90% |
 | `make lint`            | Run `ruff check` + `mypy`                        |
@@ -23,6 +39,8 @@ All commands use `pipenv run` internally. Run them via `make`:
 | `make benchmark`       | Run benchmarks, save JSON, generate charts       |
 | `make benchmark-report`| Re-generate charts from existing benchmark JSON  |
 | `make clean`           | Remove build artifacts, `.so`, `__pycache__`, etc|
+
+Every maintenance script must have a target in the `Makefile`.
 
 ## Testing
 
@@ -41,10 +59,10 @@ All commands use `pipenv run` internally. Run them via `make`:
 
 ```sh
 # Good
-pipenv run python /tmp/my_smoke_test.py
+uv run python /tmp/my_smoke_test.py
 
 # Bad — will hang
-pipenv run python -c "$(cat <<'EOF'
+uv run python -c "$(cat <<'EOF'
 ...large code block...
 EOF
 )"

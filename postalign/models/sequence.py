@@ -14,7 +14,7 @@ ANY_GAP_PATTERN = re.compile(r'[.-]')
 Position = TypeVar('Position', NAPosition, AAPosition)
 
 
-class Sequence(Generic[Position]):  # noqa: UP046
+class Sequence(Generic[Position]):
     header: str
     description: str
     seqtext: list[Position] | NAPositionList
@@ -170,7 +170,7 @@ class Sequence(Generic[Position]):  # noqa: UP046
             skip_invalid=SKIP_VALIDATION,
         )
 
-    def __iter__(self: 'Sequence') -> Generator[Position]:
+    def __iter__(self: 'Sequence') -> Generator[Position, None, None]:
         yield from self.seqtext
 
     def __len__(self: 'Sequence') -> int:

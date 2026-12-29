@@ -8,7 +8,7 @@ from ..models import Position, RefSeqPair, Sequence
 from . import fasta
 
 
-def load(msafp: TextIO, reference: str, seqtype: type[Position]) -> Generator[RefSeqPair]:
+def load(msafp: TextIO, reference: str, seqtype: type[Position]) -> Generator[RefSeqPair, None, None]:
     ref_finder: Iterable[Sequence]
     sequences: Iterable[Sequence] = fasta.load(msafp, seqtype)
     ref_finder, sequences = tee(sequences, 2)

@@ -150,10 +150,10 @@ The command returns a `Processor` callable that is applied to each
 
 ```bash
 # Unit + property-based tests (both backends)
-pipenv run pytest tests/test_codon_alignment.py tests/test_hypothesis.py -v
+uv run pytest tests/test_codon_alignment.py tests/test_hypothesis.py -v
 
 # With coverage
-pipenv run pytest tests/ --cov=postalign.processors.codon_alignment \
+uv run pytest tests/ --cov=postalign.processors.codon_alignment \
                          --cov=postalign.processors.codon_alignment_rust \
                          --cov-report=term-missing
 ```

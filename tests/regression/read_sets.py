@@ -4,7 +4,7 @@ The released version has no such option, so the expected results are those of
 the code that introduced it.  After an intended change, rewrite them and review
 what is different::
 
-    pipenv run python -m tests.regression.read_sets
+    uv run python -m tests.regression.read_sets
 """
 
 import lzma

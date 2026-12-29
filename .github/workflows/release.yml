@@ -1,0 +1,79 @@
+name: Release
+
+# Pushing a tag such as v0.2.0 builds the packages and publishes them on PyPI.
+# A pull request that changes the packaging only builds and tests them.
+on:
+  push:
+    tags: ['v*']
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - MANIFEST.in
+      - pyproject.toml
+      - setup.py
+      - postalign/version.py
+      - rust_ext/Cargo.*
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  sdist:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - name: The tag must be the version of the package
+        if: github.ref_type == 'tag'
+        run: python -c "import os, runpy; assert os.environ['GITHUB_REF_NAME'] == 'v' + runpy.run_path('postalign/version.py')['VERSION']"
+      - run: pip install build twine
+      - run: python -m build --sdist
+      - run: twine check --strict dist/*
+      # Rust is part of the runner image
+      - name: The source package must install
+        run: |
+          pip install dist/*.tar.gz
+          cd /tmp && postalign --help
+      - uses: actions/upload-artifact@v7
+        with:
+          name: packages-sdist
+          path: dist/*
+
+  wheels:
+    name: wheels (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        # x86-64 and ARM, each for Linux (glibc and Alpine), macOS and Windows
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, macos-15-intel, windows-latest, windows-11-arm]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pypa/cibuildwheel@v4.4.0
+      - uses: actions/upload-artifact@v7
+        with:
+          name: packages-${{ matrix.os }}
+          path: wheelhouse/*.whl
+
+  publish:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: [sdist, wheels]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: pypi
+      url: https://pypi.org/project/post-align/
+    permissions:
+      id-token: write # PyPI trusts this workflow, so no password is stored
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: packages-*
+          path: dist
+          merge-multiple: true
+      - uses: pypa/gh-action-pypi-publish@aef6c9b6e301dc803e1bc9133e9ce67ae9b0906b # v1.14.3
