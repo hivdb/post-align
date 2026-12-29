@@ -46,6 +46,7 @@ fn make_params(
         del_scores: placement_scores(gap_placement_score, SEQGAP)?,
         ref_start,
         ref_end,
+        keep_frameshifts: false,
     })
 }
 
@@ -89,6 +90,7 @@ fn gene_reports_json(
 ///
 /// `steps` are `(min_gap_distance, window_size, gap_placement_score, ref_start,
 /// ref_end)` tuples, applied in order. Uses all cores if `threads` is 0.
+/// `keep_frameshifts` leaves gaps that are not whole codons in place.
 /// Returns the numbers of reads, reads with gaps, and changed reads.
 #[pyfunction]
 fn codon_align_sam(
@@ -98,10 +100,14 @@ fn codon_align_sam(
     refseq: &[u8],
     steps: Vec<(i64, i64, Bound<'_, PyDict>, i32, i32)>,
     threads: usize,
+    keep_frameshifts: bool,
 ) -> PyResult<(usize, usize, usize)> {
     let steps = steps
         .iter()
-        .map(|(distance, window, scores, start, end)| make_params(*distance, *window, scores, *start, *end))
+        .map(|(distance, window, scores, start, end)| {
+            let params = make_params(*distance, *window, scores, *start, *end)?;
+            Ok(Params { keep_frameshifts, ..params })
+        })
         .collect::<PyResult<Vec<_>>>()?;
     // duplicated, so that closing them here leaves the caller's files open
     let open = |fd: RawFd| -> PyResult<File> {

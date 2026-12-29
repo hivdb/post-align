@@ -25,10 +25,17 @@ options are handled by the same Rust code as complete sequences:
 samtools view -h sample.bam | \
   postalign -f SAM -i - -o - -r reference.fasta \
     codon-alignment --min-gap-distance=15 790 2085 \
-    save-sam --threads 4 | \
+    save-sam --keep-frameshifts --threads 4 | \
   samtools sort -o sample.codonaligned.bam
 ```
 
+- Add `--keep-frameshifts` to `save-sam` for sequencing reads. Without it, reads
+  follow the rules for complete sequences, which merge nearby gaps: an inserted
+  and a deleted base (two sequencing errors) cancel out, and the codons between
+  them look mutated. With it, only whole codons are merged and moved, and other
+  gaps stay where the aligner placed them.
+  In Nanopore reads, still doubt deleted codons at low frequency: some of the
+  aligner's 3-base deletions are errors.
 - `POS`, `CIGAR` and `NM` are updated. `MD`, `cs` and `cg` are dropped from
   changed reads, because they no longer apply.
 - `PNEXT` and `TLEN` are not updated; run `samtools fixmate` if you need them.
@@ -84,6 +91,9 @@ virus), handmade edge cases, random cases, and public SRA reads. To add an edge
 case, add a line to `tests/regression/crafted_cases.py` and follow
 `tests/regression/generate.py`. Regenerate expected results only from a
 released version, never from the code under test.
+
+`tests/test_keep_frameshifts.py` covers `--keep-frameshifts`, with handmade cases
+and SRA reads of five platforms (`tests/regression/read_sets.py`).
 
 ### Run benchmarks
 

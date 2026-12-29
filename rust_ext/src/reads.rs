@@ -289,6 +289,7 @@ mod tests {
             del_scores: vec![],
             ref_start: 1,
             ref_end,
+            keep_frameshifts: false,
         }
     }
 

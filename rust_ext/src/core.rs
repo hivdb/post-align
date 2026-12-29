@@ -7,6 +7,11 @@
 //! 2. Split the alignment into reference codons.
 //! 3. Slide each gap in steps of one codon to its best scoring placement.
 //! 4. Move the remaining gaps of each sequence codon to the codon end.
+//!
+//! With `keep_frameshifts`, step 1 is [`gather_whole_codons`], step 3 skips gaps
+//! that are not whole codons, and step 4 is left out.  Nearly all frameshifts in
+//! reads are sequencing errors: merging an inserted with a deleted base shifts
+//! the codons in between, which then look like mutations.
 
 use crate::scoring::{self, is_gap, BASE_CODE, CODE_GAP, CODE_OTHER};
 
@@ -44,6 +49,8 @@ pub struct Params {
     pub del_scores: Vec<PlacementScore>,
     pub ref_start: i32,
     pub ref_end: i32,
+    /// For sequencing reads: leave gaps that are not whole codons where they are.
+    pub keep_frameshifts: bool,
 }
 
 /// Replacement for columns `start..end` of the input alignment.
@@ -113,50 +120,212 @@ pub fn codon_align(refnas: &[Na], seqnas: &[Na], params: &Params) -> Option<Real
     let is_seq_start = seqnas.iter().position(|n| n.pos > 0).is_some_and(|i| start <= i);
     let is_seq_end = seqnas.iter().rposition(|n| n.pos > 0).is_none_or(|i| end > i);
 
-    let (mut refnas, mut seqnas) = gather_gaps(win_ref, win_seq, params.min_gap_distance);
+    let windows = if params.keep_frameshifts {
+        gather_whole_codons(win_ref, win_seq, params.min_gap_distance)
+    } else {
+        gather_all(win_ref, win_seq, params.min_gap_distance)
+    };
+    let (mut refnas, mut seqnas) = merge_gaps(win_ref, win_seq, &windows);
     let lead = refnas.iter().position(|n| !n.is_gap()).unwrap_or(refnas.len());
     let leading = refnas.drain(..lead).zip(seqnas.drain(..lead)).collect();
     adjust_gap_placement(&mut refnas, &mut seqnas, params, is_seq_start, is_seq_end);
     Some(Realigned { start, end, refnas, seqnas, leading })
 }
 
-/// Merge nearby gaps, dropping the ones present on both sides of a window.
-fn gather_gaps(refnas: &[Na], seqnas: &[Na], min_gap_distance: i64) -> (Vec<Na>, Vec<Na>) {
+/// Merge the gaps of each window, dropping the ones present on both sides.
+fn merge_gaps(refnas: &[Na], seqnas: &[Na], windows: &[(usize, usize)]) -> (Vec<Na>, Vec<Na>) {
     let mut out_ref = Vec::with_capacity(refnas.len());
     let mut out_seq = Vec::with_capacity(seqnas.len());
     let mut done = 0;
-    let mut flush = |done: &mut usize, start: usize, end: usize| {
+    for &(start, end) in windows {
         let (r, s) = (&refnas[start..end], &seqnas[start..end]);
         let count = |nas: &[Na]| nas.iter().filter(|n| n.is_gap()).count();
         let (ref_gaps, seq_gaps) = (count(r), count(s));
         let redundant = ref_gaps.min(seq_gaps);
-        out_ref.extend_from_slice(&refnas[*done..start]);
-        out_seq.extend_from_slice(&seqnas[*done..start]);
+        out_ref.extend_from_slice(&refnas[done..start]);
+        out_seq.extend_from_slice(&seqnas[done..start]);
         push_gap_centered(&mut out_ref, r, ref_gaps, redundant);
         push_gap_centered(&mut out_seq, s, seq_gaps, redundant);
-        *done = end;
-    };
-
-    let mut window: Option<(usize, usize)> = None;
-    for (i, (r, s)) in refnas.iter().zip(seqnas).enumerate() {
-        if !r.is_gap() && !s.is_gap() {
-            continue;
-        }
-        window = match window {
-            Some((first, last)) if (i - last) as i64 > min_gap_distance => {
-                flush(&mut done, first, last + 1);
-                Some((i, i))
-            }
-            Some((first, _)) => Some((first, i)),
-            None => Some((i, i)),
-        };
-    }
-    if let Some((first, last)) = window {
-        flush(&mut done, first, last + 1);
+        done = end;
     }
     out_ref.extend_from_slice(&refnas[done..]);
     out_seq.extend_from_slice(&seqnas[done..]);
     (out_ref, out_seq)
+}
+
+/// Windows `start..end` of gaps closer than `min_gap_distance`.
+fn gather_all(refnas: &[Na], seqnas: &[Na], min_gap_distance: i64) -> Vec<(usize, usize)> {
+    let mut windows: Vec<(usize, usize)> = Vec::new();
+    for (i, (r, s)) in refnas.iter().zip(seqnas).enumerate() {
+        if !r.is_gap() && !s.is_gap() {
+            continue;
+        }
+        match windows.last_mut() {
+            Some((_, end)) if (i + 1 - *end) as i64 <= min_gap_distance => *end = i + 1,
+            _ => windows.push((i, i + 1)),
+        }
+    }
+    windows
+}
+
+/// Consecutive gap columns on one side.
+struct GapRun {
+    in_ref: bool,
+    start: usize,
+    end: usize,
+    /// Bases of the reference codon that are before the gap.
+    frame: usize,
+}
+
+/// Windows of nearby gaps that together insert and delete whole codons.
+///
+/// The merged alignment also has to score about as well as the separate gaps,
+/// unless they are clearly one gap.  Errors in the length of a homopolymer are
+/// not merged by score: two of them often add up to a codon by chance.  Gaps are
+/// not merged either if that makes a stop codon.
+/// Other gaps are in no window.
+fn gather_whole_codons(refnas: &[Na], seqnas: &[Na], min_gap_distance: i64) -> Vec<(usize, usize)> {
+    let mut runs: Vec<GapRun> = Vec::new();
+    let mut n_ref_bases = 0;
+    for (i, (r, s)) in refnas.iter().zip(seqnas).enumerate() {
+        let frame = n_ref_bases % 3;
+        n_ref_bases += !r.is_gap() as usize;
+        if r.is_gap() == s.is_gap() {
+            continue;
+        }
+        match runs.last_mut() {
+            Some(run) if run.end == i && run.in_ref == r.is_gap() => run.end = i + 1,
+            _ => runs.push(GapRun { in_ref: r.is_gap(), start: i, end: i + 1, frame }),
+        }
+    }
+    let is_close = |i: usize| (runs[i].start + 1 - runs[i - 1].end) as i64 <= min_gap_distance;
+
+    let mut windows = Vec::new();
+    let mut i = 0;
+    while i < runs.len() {
+        let mut lengths = [0, 0];
+        let mut best = i;
+        for j in i..runs.len() {
+            if j > i && !is_close(j) {
+                break;
+            }
+            lengths[runs[j].in_ref as usize] += runs[j].end - runs[j].start;
+            if j > i && lengths[0] % 3 == 0 && lengths[1] % 3 == 0 {
+                let group = &runs[i..=j];
+                let columns = runs[i].start..runs[j].end;
+                let is_slip = group.iter().any(|run| is_homopolymer_slip(refnas, seqnas, run));
+                let is_good = is_split_gap(group)
+                    || !is_slip && merges_well(&refnas[columns.clone()], &seqnas[columns], group);
+                if is_good && !creates_stop(refnas, seqnas, group) {
+                    best = j;
+                }
+            }
+        }
+        if best > i {
+            windows.push((runs[i].start, runs[best].end));
+        }
+        i = best + 1;
+    }
+    windows
+}
+
+/// Whether the aligner split one long gap around at most a codon that matches by
+/// chance, as it does with insertions at RT 69.  Errors are rarely this long.
+fn is_split_gap(runs: &[GapRun]) -> bool {
+    let between: usize = runs.windows(2).map(|pair| pair[1].start - pair[0].end).sum();
+    runs.iter().all(|run| run.in_ref == runs[0].in_ref)
+        && runs.iter().any(|run| run.end - run.start >= 3)
+        && between <= 3
+}
+
+/// Whether a gap that is not whole codons only changes the length of a long run
+/// of one base, the most common error of Nanopore reads.
+fn is_homopolymer_slip(refnas: &[Na], seqnas: &[Na], run: &GapRun) -> bool {
+    // shorter runs would also keep real deletions from being merged
+    const MIN_LENGTH: usize = 6;
+
+    let gap_len = run.end - run.start;
+    let nas = if run.in_ref { seqnas } else { refnas };
+    let base = nas[run.start].notation;
+    if gap_len % 3 == 0 || nas[run.start..run.end].iter().any(|n| n.notation != base) {
+        return false;
+    }
+    // other gaps do not interrupt the homopolymer
+    let extends = |n: &&Na| n.is_gap() || n.notation == base;
+    let before = nas[..run.start].iter().rev().take_while(extends).filter(|n| !n.is_gap()).count();
+    let after = nas[run.end..].iter().take_while(extends).filter(|n| !n.is_gap()).count();
+    before + gap_len + after >= MIN_LENGTH
+}
+
+/// Whether the read gets a stop codon by merging `runs`.
+///
+/// The merged gap goes to a codon boundary, so the codons are the bases of the
+/// read taken in threes, wherever it is placed.  A stop codon that the read has
+/// in the present alignment, or that the reference has here, does not count.
+fn creates_stop(refnas: &[Na], seqnas: &[Na], runs: &[GapRun]) -> bool {
+    let is_stop = |nas: &[Na], codon: [usize; 3]| {
+        matches!(&codon.map(|i| nas[i].notation.to_ascii_uppercase()), b"TAA" | b"TAG" | b"TGA")
+    };
+    let codons = |nas: &[Na], start: usize, end: usize| {
+        let mut bases = (start..nas.len()).filter(|&i| !nas[i].is_gap());
+        let mut codons = Vec::new();
+        while let (Some(a), Some(b), Some(c)) = (bases.next(), bases.next(), bases.next()) {
+            if a >= end {
+                break;
+            }
+            codons.push([a, b, c]);
+        }
+        codons
+    };
+
+    // begin at the reference codon with the first gap
+    let (mut start, mut frame) = (runs[0].start, runs[0].frame);
+    while frame > 0 {
+        start -= 1;
+        frame -= !refnas[start].is_gap() as usize;
+    }
+    let end = runs[runs.len() - 1].end;
+    let ref_codons = codons(refnas, start, end);
+    if ref_codons.iter().any(|&codon| is_stop(refnas, codon)) {
+        return false;
+    }
+    codons(seqnas, start, end).iter().any(|&codon| {
+        let is_present = codon[2] - codon[0] == 2 && ref_codons.contains(&codon);
+        is_stop(seqnas, codon) && !is_present
+    })
+}
+
+/// Whether one gap, or none, aligns the columns about as well as `runs`.
+fn merges_well(refnas: &[Na], seqnas: &[Na], runs: &[GapRun]) -> bool {
+    // the scores minimap2 uses by default for reads
+    const MATCH: i32 = 2;
+    const MISMATCH: i32 = -4;
+    const GAP_OPEN: i32 = -4;
+    const GAP_EXTEND: i32 = -2;
+    // a mismatch in place of a match
+    const TOLERANCE: i32 = MATCH - MISMATCH;
+
+    let pair = |a: &Na, b: &Na| if a.notation == b.notation { MATCH } else { MISMATCH };
+    let gap = |len: usize| if len > 0 { GAP_OPEN + GAP_EXTEND * len as i32 } else { 0 };
+    let bases = |nas: &[Na]| nas.iter().filter(|n| !n.is_gap()).copied().collect::<Vec<Na>>();
+
+    let aligned = refnas.iter().zip(seqnas).filter(|(r, s)| !r.is_gap() && !s.is_gap());
+    let separate = aligned.map(|(r, s)| pair(r, s)).sum::<i32>()
+        + runs.iter().map(|run| gap(run.end - run.start)).sum::<i32>();
+
+    let (mut short, mut long) = (bases(refnas), bases(seqnas));
+    if short.len() > long.len() {
+        std::mem::swap(&mut short, &mut long);
+    }
+    let gap_len = long.len() - short.len();
+    // slide the gap from the left end to the right end
+    let mut score: i32 = short.iter().zip(&long[gap_len..]).map(|(a, b)| pair(a, b)).sum();
+    let mut merged = score;
+    for (i, na) in short.iter().enumerate() {
+        score += pair(na, &long[i]) - pair(na, &long[i + gap_len]);
+        merged = merged.max(score);
+    }
+    merged + gap(gap_len) + TOLERANCE >= separate
 }
 
 fn push_gap_centered(out: &mut Vec<Na>, nas: &[Na], gaps: usize, redundant: usize) {
@@ -220,6 +389,15 @@ fn adjust_gap_placement(
         if gap_type == GapType::None {
             continue;
         }
+        if params.keep_frameshifts {
+            let columns = starts[group_start]..starts[group_end];
+            let has_frameshift = |nas: &[Na]| {
+                nas.chunk_by(|a, b| a.is_gap() == b.is_gap()).any(|run| run[0].is_gap() && run.len() % 3 != 0)
+            };
+            if has_frameshift(&refnas[columns.clone()]) || has_frameshift(&seqnas[columns]) {
+                continue;
+            }
+        }
         // extend over gap-free neighbors
         let has_gap = |i: usize| {
             any_gap(&refnas[starts[i]..starts[i + 1]]) || any_gap(&seqnas[starts[i]..starts[i + 1]])
@@ -260,6 +438,9 @@ fn adjust_gap_placement(
         }
     }
 
+    if params.keep_frameshifts {
+        return;
+    }
     for codon in starts.windows(2) {
         let codon = &mut seqnas[codon[0]..codon[1]];
         if any_gap(codon) {

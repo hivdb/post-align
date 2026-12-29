@@ -21,6 +21,7 @@ class SamProcessor(Processor[Iterable[str]]):
     """Output processor that also carries the number of threads."""
 
     threads: int
+    keep_frameshifts: bool
 
 
 @cli.command('save-sam')
@@ -30,7 +31,16 @@ class SamProcessor(Processor[Iterable[str]]):
     default=0,
     help='Number of threads, 0 (default) for all CPU cores',
 )
-def save_sam(threads: int) -> Processor[Iterable[str]]:
+@click.option(
+    '--keep-frameshifts/--merge-frameshifts',
+    default=False,
+    show_default=True,
+    help=(
+        'Leave gaps that are not whole codons in place. Recommended for reads: '
+        'merging the insertion and deletion errors of a read creates false mutations'
+    ),
+)
+def save_sam(threads: int, keep_frameshifts: bool) -> Processor[Iterable[str]]:
     """Save codon-aligned short reads as a SAM file (requires -f SAM)"""
 
     @output_processor('save-sam')
@@ -39,6 +49,7 @@ def save_sam(threads: int) -> Processor[Iterable[str]]:
 
     sam_processor = SamProcessor(processor.command_name, True, processor._processor)
     sam_processor.threads = threads
+    sam_processor.keep_frameshifts = keep_frameshifts
     return sam_processor
 
 
@@ -64,7 +75,12 @@ def process_sam(
 
     output_sam.flush()
     reads, gapped, changed = postalign_rs.codon_align_sam(
-        input_sam.fileno(), output_sam.fileno(), refseq, steps, last_processor.threads
+        input_sam.fileno(),
+        output_sam.fileno(),
+        refseq,
+        steps,
+        last_processor.threads,
+        last_processor.keep_frameshifts,
     )
     if verbose:
         click.echo(f'{reads} reads, {gapped} with gaps, {changed} realigned', err=True)
