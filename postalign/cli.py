@@ -31,6 +31,7 @@ def reference_callback(ctx: click.Context, param: click.Option, value: str) -> T
                 f'-r/--reference must provided as a file path if alignment is {alignment_format!r}',
                 ctx,
             ) from exc
+        retvalue = value
     return retvalue
 
 

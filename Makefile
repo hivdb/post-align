@@ -10,6 +10,9 @@ install-dev:  ## Install dev dependencies via pipenv
 test:  ## Run test suite
 	pipenv run python -m pytest tests/ -v
 
+coverage:  ## Measure test coverage of Python and Rust (needs cargo-llvm-cov)
+	pipenv run bash tests/coverage.sh
+
 lint:  ## Run ruff check + mypy
 	pipenv run ruff check postalign/ tests/
 	pipenv run mypy postalign/
@@ -71,5 +74,5 @@ dist/postalign_linux-amd64.tar.gz: dist/linux-amd64
 dist: dist/postalign_linux-amd64.tar.gz
 build: dist
 
-.PHONY: help install-dev test lint format benchmark benchmark-report build-ext build-rust clean \
+.PHONY: help install-dev test coverage lint format benchmark benchmark-report build-ext build-rust clean \
 	build-docker-builder push-docker-builder
