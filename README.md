@@ -6,6 +6,97 @@ A post alignment toolkit for refining pairwise/multiple alignment sequences.
 
 ### Codon alignment
 
+Realigns gaps within coding regions to respect codon boundaries, improving
+downstream translation and mutation calling accuracy.
+
 ### Adjust gap placement
 
+Repositions gaps to maximize BLOSUM62 amino-acid similarity scores, using
+configurable gap placement scoring.
+
 ### Generate paired codon / mutation report
+
+### Codon-align NGS short reads
+
+The same codon alignment runs on every read of a SAM file. Reads, gaps and
+options are handled by the same Rust code as complete sequences:
+
+```bash
+samtools view -h sample.bam | \
+  postalign -f SAM -i - -o - -r reference.fasta \
+    codon-alignment --min-gap-distance=15 790 2085 \
+    save-sam --keep-frameshifts --threads 4 | \
+  samtools sort -o sample.codonaligned.bam
+```
+
+- Add `--keep-frameshifts` to `save-sam` for sequencing reads. Without it, reads
+  follow the rules for complete sequences, which merge nearby gaps: an inserted
+  and a deleted base (two sequencing errors) cancel out, and the codons between
+  them look mutated. With it, only whole codons are merged and moved, and other
+  gaps stay where the aligner placed them.
+  In Nanopore reads, still doubt deleted codons at low frequency: some of the
+  aligner's 3-base deletions are errors.
+- `POS`, `CIGAR` and `NM` are updated. `MD`, `cs` and `cg` are dropped from
+  changed reads, because they no longer apply.
+- `PNEXT` and `TLEN` are not updated; run `samtools fixmate` if you need them.
+- Reads without insertion or deletion, and spliced (`N`) or padded (`P`)
+  reads, are copied unchanged.
+- `POS` can change, so sort the output again before indexing.
+- All alignments must be to the one reference sequence given with `-r`.
+
+## Performance
+
+Measured on a 4-core cloud machine; "before" is the release used in
+production (8e2ee11, compiled with Cython).
+
+| Input | Before | Now |
+|-------|--------|-----|
+| 100 HIV-1 *pol* sequences, including minimap2 | 7.9-8.6 s | 0.3 s |
+| 100 HIV-1 genomes, including minimap2 (about 3.5 s) | 15-16.6 s | 4.1 s |
+| 572,571 aligned reads, 180,848 with gaps (DRR030225) | not supported | 2.0 s (1 thread), 1.3 s (4 threads) |
+
+## Development
+
+### Prerequisites
+
+- Python >= 3.13
+- Rust toolchain (also needed by `pip install`, which compiles the Rust module)
+- pipenv
+
+### Setup
+
+```bash
+pipenv install --dev
+```
+
+This also compiles the Rust module. Compile it again after a change in
+`rust_ext`:
+
+```bash
+make build-rust
+```
+
+The Python backend (`codon-alignment --backend python`) is a readable
+reference of the algorithm. `make build-ext` compiles it with Cython.
+
+### Run tests
+
+```bash
+make test
+```
+
+`tests/test_regression.py` compares both backends with results of the version
+in production: public GenBank sequences (HIV-1, HIV-2, HBV, SARS-CoV-2, Ebola
+virus), handmade edge cases, random cases, and public SRA reads. To add an edge
+case, add a line to `tests/regression/crafted_cases.py` and follow
+`tests/regression/generate.py`. Regenerate expected results only from a
+released version, never from the code under test.
+
+`tests/test_keep_frameshifts.py` covers `--keep-frameshifts`, with handmade cases
+and SRA reads of five platforms (`tests/regression/read_sets.py`).
+
+### Run benchmarks
+
+```bash
+make benchmark
+```

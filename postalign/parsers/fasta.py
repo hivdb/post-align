@@ -1,16 +1,12 @@
-from typing import Type, TextIO, Iterable, Generator
+from collections.abc import Generator, Iterable
+from typing import TextIO
 
-from ..models import Sequence, Position
+from ..models import NAPositionList, Position, Sequence
 
 GAP_CHARS = b'.-'
 
 
-def load(
-    fp: TextIO,
-    seqtype: Type[Position],
-    *,
-    remove_gaps: bool = False
-) -> Generator[Sequence, None, None]:
+def load(fp: TextIO, seqtype: type[Position], *, remove_gaps: bool = False) -> Generator[Sequence]:
     header: str = ''
     curseq: bytearray = bytearray()
     seqid: int = 0
@@ -29,11 +25,12 @@ def load(
         return Sequence(
             header=headerdesc[0],
             description=description,
-            seqtext=seqtype.init_from_bytes(curseq),
+            seqtext=NAPositionList.from_bytes(bytes(curseq)),
             seqid=seqid,
             seqtype=seqtype,
             abs_seqstart=0,
-            skip_invalid=True)
+            skip_invalid=True,
+        )
 
     for line in fp:
         if line.startswith('>'):
@@ -49,9 +46,5 @@ def load(
         yield make_seq()
 
 
-def dump(
-    sequences: Iterable[Sequence],
-    fp: TextIO,
-    seqtype: str
-) -> None:
+def dump(sequences: Iterable[Sequence], fp: TextIO, seqtype: str) -> None:
     pass

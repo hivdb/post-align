@@ -1,50 +1,38 @@
-import orjson
-# import math
+from collections.abc import Iterable
+
 import click
-from textwrap import indent
-from typing import Tuple, List, Iterable, TypedDict, Optional, Dict
+import orjson
+import postalign_rs
 from more_itertools import chunked
 
 from ..cli import cli
-from ..utils import group_by_gene_codons, find_codon_trim_slice
-from ..utils.codonutils import translate_codon
-from ..models import RefSeqPair, NAPosition, Sequence, PositionFlag, Message
+from ..models import Message, PositionFlag, RefSeqPair, Sequence
 from ..processor import Processor, output_processor
 
 
 def gene_range_tuples_callback(
-    ctx: click.Context,
-    param: str,
-    value: Tuple[str]
-) -> List[Tuple[str, List[Tuple[int, int]]]]:
+    ctx: click.Context, param: str, value: tuple[str]
+) -> list[tuple[str, list[tuple[int, int]]]]:
     one: str
-    tuples: List[Tuple[str, List[Tuple[int, int]]]] = []
+    tuples: list[tuple[str, list[tuple[int, int]]]] = []
     cur_gene: str = ''
-    cur_ranges: List[int] = []
+    cur_ranges: list[int] = []
     # use $$ as the end, it never goes into the results
-    for one in value + ('$$', ):
+    for one in (*value, '$$'):
         if one.isdigit():
             cur_ranges.append(int(one))
         else:
             if cur_gene and cur_ranges:
                 if len(cur_ranges) % 2 != 0:
-                    raise click.ClickException(
-                        'Missing paired range values: <GENE>{}'
-                        .format(cur_gene)
-                    )
-                cur_range_chunks: List[Tuple[int, int]] = []
+                    raise click.ClickException(f'Missing paired range values: <GENE>{cur_gene}')
+                cur_range_chunks: list[tuple[int, int]] = []
 
                 for refstart, refend in chunked(cur_ranges, 2):
                     if refstart < 1:
-                        raise click.ClickException(
-                            'argument <REF_START>:{} must be not less than 1'
-                            .format(refstart)
-                        )
+                        raise click.ClickException(f'argument <REF_START>:{refstart} must be not less than 1')
                     if refend - 2 < refstart:
                         raise click.ClickException(
-                            'no enough codon between arguments <REF_START>'
-                            ':{} and <REF_END>:{}'
-                            .format(refstart, refend)
+                            f'no enough codon between arguments <REF_START>:{refstart} and <REF_END>:{refend}'
                         )
                     cur_range_chunks.append((refstart, refend))
                 tuples.append((cur_gene, cur_range_chunks))
@@ -53,60 +41,16 @@ def gene_range_tuples_callback(
     return tuples
 
 
-class CodonPair(TypedDict):
-    Position: int
-    RefCodonText: str
-    CodonText: str
-    RefAminoAcidText: str
-    AminoAcidText: str
-    InsertedCodonsText: str
-    IsInsertion: bool
-    IsDeletion: bool
-
-
-class AlignedSite(TypedDict):
-    PosAA: int
-    PosNAs: List[Optional[int]]
-    LengthNA: int
-
-
-# XXX: remove total=False after upgraded to 3.11 (PEP 655)
-class FrameShift(TypedDict, total=False):
-    Position: int
-    GapLength: int
-    NucleicAcidsText: Optional[str]
-    IsInsertion: int
-
-
-class GeneReportInner(TypedDict, total=False):
-    FirstAA: int
-    LastAA: int
-    AlignedSites: List[AlignedSite]
-    Mutations: List[CodonPair]
-    FrameShifts: List[FrameShift]
-
-
-class GeneReport(TypedDict):
-    Gene: str
-    Report: GeneReportInner
-    Error: str
-
-
-class Payload(TypedDict):
-    Name: str
-    Modifiers: List[List[str]]
-    GeneReports: List[GeneReport]
-    Messages: List[Dict[str, str]]
+def dump_fields(fields: dict[str, str | list[list[str]] | list[dict[str, str]]]) -> str:
+    """Dump the fields of a JSON object, without its braces, as part of a list"""
+    lines: list[str] = orjson.dumps(fields, option=orjson.OPT_INDENT_2).decode('ASCII').split('\n')
+    return '\n'.join(f'  {line}' for line in lines[1:-1])
 
 
 @cli.command('save-json')
-@click.argument(
-    'gene_range_tuples',
-    callback=gene_range_tuples_callback,
-    nargs=-1
-)
+@click.argument('gene_range_tuples', callback=gene_range_tuples_callback, nargs=-1)
 def save_json(
-    gene_range_tuples: List[Tuple[str, List[Tuple[int, int]]]]
+    gene_range_tuples: list[tuple[str, list[tuple[int, int]]]],
 ) -> Processor[Iterable[str]]:
     """Save as NucAmino style JSON reports
 
@@ -115,139 +59,29 @@ def save_json(
         <GENE> <REF_START1> <REF_END1> <REF_START2> <REF_END2> ...
         Use to calculate codon position within the protein/gene.
     """
-    num_indent: int = 2
+    # gene names go into the JSON text as is
+    genes: list[tuple[str, list[tuple[int, int]]]] = [
+        (orjson.dumps(gene).decode('ASCII'), ranges) for gene, ranges in gene_range_tuples
+    ]
 
     @output_processor('save-json')
-    def processor(
-        iterator: Iterable[RefSeqPair],
-        messages: List[Message]
-    ) -> Iterable[str]:
+    def processor(iterator: Iterable[RefSeqPair], messages: list[Message]) -> Iterable[str]:
         # TODO: MSA remap?
         refseq: Sequence
         seq: Sequence
         yield '[\n'
         for idx, (refseq, seq) in enumerate(iterator):
-            reftext: List[NAPosition] = refseq.seqtext
-            seqtext: List[NAPosition] = seq.seqtext
-            seqmessages = [m for m in messages if m.seqid == seq.seqid]
-
-            payload: Payload = {
-                'Name': seq.description,
-                'Modifiers': [[str(mod) for mod in mods]
-                              for _, mods in seq.modifiers],
-                'GeneReports': [],
-                'Messages': [m.to_dict() for m in seqmessages]
-            }
-
-            gene_codons: List[
-                Tuple[
-                    str,
-                    List[List[NAPosition]],
-                    List[List[NAPosition]]
-                ]
-            ] = group_by_gene_codons(
-                reftext, seqtext, gene_range_tuples)
-
-            gene: str
-            refcodons: List[List[NAPosition]]
-            seqcodons: List[List[NAPosition]]
-            for gene, refcodons, seqcodons in gene_codons:
-                pos0: int
-                refcd: List[NAPosition]
-                seqcd: List[NAPosition]
-                codonpairs: List[CodonPair] = []
-                aligned_sites: List[AlignedSite] = []
-                frameshifts: List[FrameShift] = []
-
-                trim_slice: slice = find_codon_trim_slice(seqcodons)
-
-                for pos0, (refcd, seqcd) in list(
-                    enumerate(zip(refcodons, seqcodons))
-                )[trim_slice]:
-                    na: NAPosition
-                    ins_fs_len: int
-                    del_fs_len: int
-                    if len(refcd) < 3:
-                        # partial matched reference, skip
-                        continue
-                    nalen: int = NAPosition.count_nongaps(seqcd)
-                    if 0 < nalen < 3:
-                        ins_fs_len = 0
-                        del_fs_len = 3 - nalen
-                    else:
-                        ins_fs_len = nalen % 3
-                        del_fs_len = 0
-                    codon_text: str = NAPosition.as_str(seqcd[:3])
-                    if NAPosition.any_has_flag(
-                        seqcd[:3], PositionFlag.TRIM_BY_SEQ
-                    ):
-                        continue
-                    codonpairs.append({
-                        'Position': pos0 + 1,
-                        'RefCodonText': NAPosition.as_str(refcd[:3]),
-                        'CodonText': codon_text,
-                        'RefAminoAcidText': str(
-                            translate_codon(refcd[:3]), 'ASCII'),
-                        'AminoAcidText': str(
-                            translate_codon(seqcd[:3]), 'ASCII'),
-                        'InsertedCodonsText': NAPosition.as_str(
-                            seqcd[3:len(seqcd) - ins_fs_len]
-                        ),
-                        'IsInsertion': len(refcd) > 5,
-                        'IsDeletion': codon_text == '---'
-                    })
-                    posnas: List[Optional[int]] = []
-                    for na in seqcd:
-                        pos: int = na.pos
-                        posnas.append(pos if pos > -1 else None)
-                    aligned_sites.append({
-                        'PosAA': pos0 + 1,  # reference location
-                        'PosNAs': posnas,
-                        'LengthNA': nalen
-                    })
-                    if ins_fs_len:
-                        frameshifts.append({
-                            'Position': pos0 + 1,
-                            'GapLength': ins_fs_len,
-                            'NucleicAcidsText':
-                            NAPosition.as_str(seqcd[-ins_fs_len:]),
-                            'IsInsertion': True
-                        })
-                    elif del_fs_len:
-                        frameshifts.append({
-                            'Position': pos0 + 1,
-                            'GapLength': del_fs_len,
-                            'IsInsertion': False
-                        })
-                mutations: List[CodonPair] = [
-                    cd for cd in codonpairs
-                    if cd['RefAminoAcidText'] != cd['AminoAcidText'] or
-                    cd['IsInsertion']
-                ]
-
-                if codonpairs:
-                    payload['GeneReports'].append({
-                        'Gene': gene,
-                        'Report': {
-                            'FirstAA': codonpairs[0]['Position'],
-                            'LastAA': codonpairs[-1]['Position'],
-                            'AlignedSites': aligned_sites,
-                            'Mutations': mutations,
-                            'FrameShifts': frameshifts
-                        },
-                        'Error': ''
-                    })
-                else:
-                    payload['GeneReports'].append({
-                        'Gene': gene,
-                        'Report': {},
-                        'Error': 'Sequence is not aligned'
-                    })
-
-            text: bytes = orjson.dumps(payload, option=orjson.OPT_INDENT_2)
+            reports: str = postalign_rs.gene_reports_json(refseq.nas, seq.nas, genes, PositionFlag.TRIM_BY_SEQ)
+            head: str = dump_fields(
+                {
+                    'Name': seq.description,
+                    'Modifiers': [[str(mod) for mod in mods] for _, mods in seq.modifiers],
+                }
+            )
+            tail: str = dump_fields({'Messages': [m.to_dict() for m in messages if m.seqid == seq.seqid]})
             if idx > 0:
                 yield ',\n'
-            yield indent(str(text, 'ASCII'), prefix=' ' * num_indent)
+            yield f'  {{\n{head},\n    "GeneReports": {reports},\n{tail}\n  }}'
         yield '\n]\n'
 
     return processor

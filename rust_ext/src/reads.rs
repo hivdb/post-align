@@ -1,0 +1,326 @@
+//! Codon alignment of short reads in SAM format.
+//!
+//! A read is expanded from its CIGAR to alignment columns, passed through the
+//! same [`core::codon_align`] steps as a complete sequence, and written back
+//! with a new CIGAR. Reads without an insertion or deletion are copied as is.
+
+use std::io::{self, BufRead, Read, Write};
+
+use memchr::memchr_iter;
+use rayon::prelude::*;
+
+use crate::core::{self, Na, Params};
+use crate::scoring::{is_gap, GAP};
+
+const CHUNK_BYTES: usize = 32 << 20;
+
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub struct Stats {
+    pub reads: usize,
+    /// Reads with an insertion or deletion.
+    pub gapped: usize,
+    /// Reads written with a different alignment.
+    pub changed: usize,
+}
+
+type Cigar = Vec<(usize, u8)>;
+
+fn parse_cigar(text: &[u8]) -> Option<Cigar> {
+    let mut ops = Cigar::new();
+    let mut len = 0usize;
+    let mut has_len = false;
+    for &b in text {
+        if b.is_ascii_digit() {
+            len = len.checked_mul(10)?.checked_add((b - b'0') as usize)?;
+            has_len = true;
+        } else {
+            if !has_len {
+                return None;
+            }
+            ops.push((len, b));
+            (len, has_len) = (0, false);
+        }
+    }
+    (!has_len && !ops.is_empty()).then_some(ops)
+}
+
+fn push_op(ops: &mut Cigar, len: usize, op: u8) {
+    match ops.last_mut() {
+        _ if len == 0 => {}
+        Some((last_len, last_op)) if *last_op == op => *last_len += len,
+        _ => ops.push((len, op)),
+    }
+}
+
+/// New position, CIGAR and edit distance of a read.
+#[derive(Debug, PartialEq, Eq)]
+pub struct ReadAlignment {
+    pub pos: usize,
+    pub cigar: Vec<(usize, u8)>,
+    pub edit_distance: usize,
+}
+
+/// Codon-align one read. `pos` is 1-based, as in SAM.
+///
+/// Returns `None` if the alignment stays the same, or if the read uses CIGAR
+/// operations without meaning here (`N`, `P`) or does not fit the reference.
+pub fn align_read(refseq: &[u8], pos: usize, cigar: &[(usize, u8)], seq: &[u8], steps: &[Params]) -> Option<ReadAlignment> {
+    let is_clip = |op: &(usize, u8)| matches!(op.1, b'S' | b'H');
+    let head = cigar.iter().take_while(|op| is_clip(op)).count();
+    let tail = cigar.len() - cigar[head..].iter().rev().take_while(|op| is_clip(op)).count();
+    let clipped = |ops: &[(usize, u8)]| ops.iter().filter(|op| op.1 == b'S').map(|op| op.0).sum::<usize>();
+
+    let (mut ref_idx, mut seq_idx) = (pos.checked_sub(1)?, clipped(&cigar[..head]));
+    let ref_begin = ref_idx;
+    let gap = Na { notation: GAP, pos: -1, flag: 0 };
+    let base = |seq: &[u8], i: usize| -> Option<Na> {
+        Some(Na { notation: seq.get(i)?.to_ascii_uppercase(), pos: i as i32 + 1, flag: 0 })
+    };
+    let columns = cigar[head..tail].iter().map(|op| op.0).sum::<usize>();
+    if columns > refseq.len() + seq.len() {
+        return None;
+    }
+    let mut refnas = Vec::with_capacity(columns);
+    let mut seqnas = Vec::with_capacity(columns);
+    for &(len, op) in &cigar[head..tail] {
+        for _ in 0..len {
+            let (in_ref, in_seq) = match op {
+                b'M' | b'=' | b'X' => (true, true),
+                b'I' => (false, true),
+                b'D' => (true, false),
+                _ => return None,
+            };
+            refnas.push(if in_ref { base(refseq, ref_idx)? } else { gap });
+            seqnas.push(if in_seq { base(seq, seq_idx)? } else { gap });
+            ref_idx += in_ref as usize;
+            seq_idx += in_seq as usize;
+        }
+    }
+    if seq_idx + clipped(&cigar[tail..]) != seq.len() {
+        return None;
+    }
+
+    for step in steps {
+        if step.ref_start > ref_idx as i32 || step.ref_end <= ref_begin as i32 {
+            continue;
+        }
+        let Some(mut new) = core::codon_align(&refnas, &seqnas, step) else { continue };
+        let bases = |nas: &[Na]| nas.iter().filter(|n| !is_gap(n.notation)).count();
+        // Bases inserted before the first codon are not part of any codon. The
+        // sequence pipeline drops them; a read has to keep all its bases.
+        let (lead_ref, lead_seq): (Vec<Na>, Vec<Na>) = new.leading.drain(..).unzip();
+        new.refnas.splice(0..0, lead_ref);
+        new.seqnas.splice(0..0, lead_seq);
+        if bases(&new.refnas) != bases(&refnas[new.start..new.end])
+            || bases(&new.seqnas) != bases(&seqnas[new.start..new.end])
+        {
+            continue;
+        }
+        refnas.splice(new.start..new.end, new.refnas);
+        seqnas.splice(new.start..new.end, new.seqnas);
+    }
+
+    let mut ops = Cigar::with_capacity(cigar.len() + 4);
+    let mut edit_distance = 0;
+    for (r, s) in refnas.iter().zip(&seqnas) {
+        let op = match (is_gap(r.notation), is_gap(s.notation)) {
+            (false, false) => b'M',
+            (true, false) => b'I',
+            (false, true) => b'D',
+            (true, true) => continue,
+        };
+        edit_distance += (r.notation != s.notation) as usize;
+        push_op(&mut ops, 1, op);
+    }
+    if !ops.iter().any(|op| op.1 == b'M') {
+        return None;
+    }
+
+    // SAM alignments begin and end with an aligned base
+    let mut new_pos = pos;
+    let mut new_cigar = cigar[..head].to_vec();
+    let first = ops.iter().position(|op| op.1 == b'M')?;
+    let last = ops.iter().rposition(|op| op.1 == b'M')?;
+    for &(len, op) in &ops[..first] {
+        edit_distance -= len;
+        if op == b'D' { new_pos += len } else { push_op(&mut new_cigar, len, b'S') }
+    }
+    new_cigar.extend_from_slice(&ops[first..=last]);
+    for &(len, op) in &ops[last + 1..] {
+        edit_distance -= len;
+        if op == b'I' {
+            push_op(&mut new_cigar, len, b'S');
+        }
+    }
+    for &(len, op) in &cigar[tail..] {
+        push_op(&mut new_cigar, len, op);
+    }
+
+    let mut old_cigar = Cigar::with_capacity(cigar.len());
+    for &(len, op) in cigar {
+        push_op(&mut old_cigar, len, if matches!(op, b'=' | b'X') { b'M' } else { op });
+    }
+    (new_pos != pos || new_cigar != old_cigar)
+        .then_some(ReadAlignment { pos: new_pos, cigar: new_cigar, edit_distance })
+}
+
+/// Rewrite one SAM line (without line end) into `out`.
+fn align_line(line: &[u8], refseq: &[u8], steps: &[Params], out: &mut Vec<u8>, stats: &mut Stats) {
+    if line.is_empty() {
+        return;
+    }
+    if line[0] == b'@' {
+        out.extend_from_slice(line);
+        out.push(b'\n');
+        return;
+    }
+    stats.reads += 1;
+    let mut new = None;
+    // columns: QNAME FLAG RNAME POS MAPQ CIGAR RNEXT PNEXT TLEN SEQ QUAL [TAGS]
+    let mut fields: [&[u8]; 11] = [b""; 11];
+    let mut n_fields = 0;
+    let mut begin = 0;
+    for end in memchr_iter(b'\t', line).chain([line.len()]).take(11) {
+        fields[n_fields] = &line[begin..end];
+        n_fields += 1;
+        begin = end + 1;
+        if n_fields == 6 && memchr::memchr2(b'I', b'D', fields[5]).is_none() {
+            break;
+        }
+    }
+    if n_fields == 11 {
+        stats.gapped += 1;
+        let pos = std::str::from_utf8(fields[3]).ok().and_then(|p| p.parse().ok());
+        if let (Some(pos), Some(cigar)) = (pos, parse_cigar(fields[5])) {
+            new = align_read(refseq, pos, &cigar, fields[9], steps);
+        }
+    }
+    let Some(new) = new else {
+        out.extend_from_slice(line);
+        out.push(b'\n');
+        return;
+    };
+    stats.changed += 1;
+    for (i, field) in fields.iter().enumerate() {
+        if i > 0 {
+            out.push(b'\t');
+        }
+        match i {
+            3 => write!(out, "{}", new.pos).unwrap(),
+            5 => new.cigar.iter().for_each(|&(len, op)| write!(out, "{len}{}", op as char).unwrap()),
+            _ => out.extend_from_slice(field),
+        }
+    }
+    for tag in line.get(begin..).unwrap_or_default().split(|&b| b == b'\t').filter(|t| !t.is_empty()) {
+        match tag.get(..5) {
+            Some(b"NM:i:") => write!(out, "\tNM:i:{}", new.edit_distance).unwrap(),
+            // these describe the old alignment base by base
+            Some(b"MD:Z:" | b"cs:Z:" | b"cg:B:") => {}
+            _ => {
+                out.push(b'\t');
+                out.extend_from_slice(tag);
+            }
+        }
+    }
+    out.push(b'\n');
+}
+
+/// Codon-align a SAM stream in parallel. Records keep their order.
+pub fn align_sam(
+    mut input: impl BufRead,
+    mut output: impl Write,
+    refseq: &[u8],
+    steps: &[Params],
+) -> io::Result<Stats> {
+    let mut stats = Stats::default();
+    let mut buffer = Vec::with_capacity(CHUNK_BYTES + (1 << 20));
+    loop {
+        buffer.clear();
+        let read = (&mut input).take(CHUNK_BYTES as u64).read_to_end(&mut buffer)?;
+        if read == 0 {
+            break;
+        }
+        input.read_until(b'\n', &mut buffer)?;
+
+        // split at line ends into pieces of similar size, a few per thread
+        let piece = (buffer.len() / (rayon::current_num_threads() * 4)).max(1 << 16);
+        let mut pieces = Vec::new();
+        let mut begin = 0;
+        while begin < buffer.len() {
+            let probe = (begin + piece).min(buffer.len());
+            let end = memchr::memchr(b'\n', &buffer[probe..]).map_or(buffer.len(), |i| probe + i + 1);
+            pieces.push(&buffer[begin..end]);
+            begin = end;
+        }
+        let results: Vec<(Vec<u8>, Stats)> = pieces
+            .par_iter()
+            .map(|text| {
+                let mut out = Vec::with_capacity(text.len() + 1024);
+                let mut stats = Stats::default();
+                let mut begin = 0;
+                for end in memchr_iter(b'\n', text).chain([text.len()]) {
+                    let line = &text[begin..end];
+                    align_line(line.strip_suffix(b"\r").unwrap_or(line), refseq, steps, &mut out, &mut stats);
+                    begin = (end + 1).min(text.len());
+                }
+                (out, stats)
+            })
+            .collect();
+        for (text, part) in results {
+            output.write_all(&text)?;
+            stats.reads += part.reads;
+            stats.gapped += part.gapped;
+            stats.changed += part.changed;
+        }
+    }
+    output.flush()?;
+    Ok(stats)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn step(ref_end: i32) -> Params {
+        Params {
+            min_gap_distance: 30,
+            window_size: 10,
+            ins_scores: vec![],
+            del_scores: vec![],
+            ref_start: 1,
+            ref_end,
+            keep_frameshifts: false,
+        }
+    }
+
+    const REF: &[u8] = b"ATGGCTTGGAAACATCCCGATTTC";
+
+    fn sam(line: &str) -> (String, Stats) {
+        let mut out = Vec::new();
+        let stats = align_sam(line.as_bytes(), &mut out, REF, &[step(24)]).unwrap();
+        (String::from_utf8(out).unwrap(), stats)
+    }
+
+    #[test]
+    fn out_of_frame_deletion_moves_to_the_codon() {
+        // AAA (10-12) is deleted but was reported one base early
+        let read = b"ATGGCTTGGCATCCCGATTTC";
+        let new = align_read(REF, 1, &[(8, b'M'), (3, b'D'), (13, b'M')], read, &[step(24)]).unwrap();
+        assert_eq!(new, ReadAlignment { pos: 1, cigar: vec![(9, b'M'), (3, b'D'), (12, b'M')], edit_distance: 3 });
+    }
+
+    #[test]
+    fn clips_and_tags_are_kept() {
+        let line = "r\t0\tR\t1\t60\t2H2S8M3D13M1S\t*\t0\t0\tGGATGGCTTGGCATCCCGATTTCA\t*\tNM:i:9\tMD:Z:x\tRG:Z:a\n";
+        let (out, stats) = sam(line);
+        assert_eq!(out, "r\t0\tR\t1\t60\t2H2S9M3D12M1S\t*\t0\t0\tGGATGGCTTGGCATCCCGATTTCA\t*\tNM:i:3\tRG:Z:a\n");
+        assert_eq!(stats, Stats { reads: 1, gapped: 1, changed: 1 });
+    }
+
+    #[test]
+    fn other_lines_are_copied() {
+        let text = "@SQ\tSN:R\tLN:24\nr\t0\tR\t1\t60\t9M\t*\t0\t0\tATGGCTTGG\t*\nu\t4\t*\t0\t0\t*\t*\t0\t0\tACGT\t*\n\
+                    n\t0\tR\t1\t60\t3M3N3I3M\t*\t0\t0\tATGGCTTGG\t*\nbad\t0\tR\t20\t60\t3M1D30M\t*\t0\t0\tAC\t*\nshort\t0\tR\t1\t1\t1I\n";
+        assert_eq!(sam(text).0, text);
+    }
+}

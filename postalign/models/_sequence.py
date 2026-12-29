@@ -1,58 +1,38 @@
 import cython  # type: ignore
-from typing import Union, List, Dict, Type, Set
 
-from .na_position import NAPosition
 from .aa_position import AAPosition
+from .na_position import NAPosition, NAPositionList
 
-Position = Union[NAPosition, AAPosition]
+type Position = NAPosition | AAPosition
 
-SKIP_VALIDATION = object()
 
-VALID_NOTATIONS: Dict[Type[Position], Set[int]] = {
-    NAPosition: set(b'ACGTUWSMKRYBDHVN.-')
-}
+class _SkipValidationSentinel:
+    """Sentinel type used to bypass sequence validation."""
+
+
+SKIP_VALIDATION = _SkipValidationSentinel()
+
+VALID_NOTATIONS: dict[type[NAPosition] | type[AAPosition], bytes] = {NAPosition: b'ACGTUWSMKRYBDHVN.-'}
 
 
 @cython.ccall
-@cython.returns(list)
 def sanitize_sequence(
-    seqtext: List[Position],
-    seqtype: Type[Position],
+    seqtext: list[NAPosition] | list[AAPosition] | NAPositionList,
+    seqtype: type[NAPosition] | type[AAPosition],
     header: str,
-    skip_invalid: Union[bool, object]
-) -> List[Position]:
-    if (
-        seqtype == AAPosition or
-        any([isinstance(one, AAPosition) for one in seqtext])
-    ):
+    skip_invalid: bool | _SkipValidationSentinel,
+) -> NAPositionList:
+    if seqtype == AAPosition:
         raise NotImplementedError('Amino acid is not yet supported')
 
-    if (
-        seqtype != NAPosition and
-        not all([isinstance(one, NAPosition) for one in seqtext])
-    ):
-        raise ValueError(
-            "seqtext must be a list of NAPosition instances "
-            "when seqtype is 'NAPosition'"
-        )
+    if isinstance(seqtext, list):
+        if not all(isinstance(one, NAPosition) for one in seqtext):
+            raise ValueError("seqtext must be a list of NAPosition instances when seqtype is 'NAPosition'")
+        seqtext = NAPositionList.from_list(seqtext)  # type: ignore[arg-type]
 
-    valid_notations: set[int] = VALID_NOTATIONS[seqtype]
-    valids: List[Position] = []
-    invalids: Set[int] = set()
-    for one in seqtext:
-        if one.notation in valid_notations:
-            valids.append(one)
-        else:
-            invalids.add(one.notation)
-    if invalids and skip_invalid:
-        seqtext = valids
-    elif invalids:
+    invalids: bytes = seqtext.invalid_notations(VALID_NOTATIONS[seqtype])
+    if invalids and not skip_invalid:
         raise ValueError(
-            'sequence {} contains invalid notation(s) ({})'
-            'while skip_invalid=False'
-            .format(
-                header,
-                str(bytes(sorted(invalids)), 'ASCII')
-            )
+            f'sequence {header} contains invalid notation(s) ({invalids.decode("latin-1")})while skip_invalid=False'
         )
-    return seqtext
+    return seqtext.without(invalids) if invalids else seqtext

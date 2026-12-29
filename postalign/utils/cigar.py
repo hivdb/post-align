@@ -1,76 +1,54 @@
 import re
-import cython  # type: ignore
-from typing import List, Tuple, Type
 
-from ..models import Position
+from ..models import NAPositionList
 
 CIGAR_PATTERN = re.compile(r'(\d+)([MNDI])')
 
 
-@cython.ccall
-@cython.returns(tuple)
 def _get_alignment(
-    cigar: 'CIGAR',
-    refseq: List[Position],
-    seq: List[Position],
-    seqtype: Type[Position]
-) -> Tuple[List[Position], List[Position]]:
+    cigar: 'CIGAR', refseq: NAPositionList, seq: NAPositionList
+) -> tuple[NAPositionList, NAPositionList]:
     num: int
     op: str
-    aligned_refseq: List[Position] = refseq[cigar.ref_start:]
-    aligned_seq: List[Position] = seq[cigar.seq_start:]
-    offset: int = 0
+    aligned_refseq = NAPositionList()
+    aligned_seq = NAPositionList()
+    ref_offset: int = cigar.ref_start
+    seq_offset: int = cigar.seq_start
     for num, op in cigar.cigar_tuple:
-        if op == 'M':
-            offset += num
-        elif op in ('D', 'N'):
-            aligned_seq[offset:offset] = seqtype.init_gaps(num)
-            offset += num
-        elif op == 'I':
-            aligned_refseq[offset:offset] = seqtype.init_gaps(num)
-            offset += num
-    aligned_seq = aligned_seq[:offset]
-    aligned_refseq = aligned_refseq[:offset]
+        if op == 'I':
+            aligned_refseq.extend(NAPositionList.init_gaps(num))
+        else:
+            aligned_refseq.extend(refseq[ref_offset : ref_offset + num])
+            ref_offset += num
+        if op in ('D', 'N'):
+            aligned_seq.extend(NAPositionList.init_gaps(num))
+        else:
+            aligned_seq.extend(seq[seq_offset : seq_offset + num])
+            seq_offset += num
     if len(aligned_refseq) != len(aligned_seq):
-        raise ValueError(
-            'Unmatched alignment length: {!r} and {!r}'
-            .format(
-                seqtype.as_str(aligned_refseq),
-                seqtype.as_str(aligned_seq)
-            )
-        )
+        raise ValueError(f'Unmatched alignment length: {aligned_refseq.as_str()!r} and {aligned_seq.as_str()!r}')
 
     return aligned_refseq, aligned_seq
 
 
-@cython.cclass
 class CIGAR:
-
     ref_start: int
     seq_start: int
     cigar_string: str
-    cigar_tuple: List[Tuple[int, str]]
+    cigar_tuple: list[tuple[int, str]]
 
-    def __init__(
-        self: "CIGAR",
-        ref_start: int,
-        seq_start: int,
-        cigar_string: str
-    ) -> None:
+    def __init__(self: 'CIGAR', ref_start: int, seq_start: int, cigar_string: str) -> None:
         self.ref_start = ref_start
         self.seq_start = seq_start
         self.cigar_string = cigar_string
-        self.cigar_tuple = [
-            (int(num), op)
-            for num, op in CIGAR_PATTERN.findall(cigar_string)
-        ]
+        self.cigar_tuple = [(int(num), op) for num, op in CIGAR_PATTERN.findall(cigar_string)]
 
-    def get_cigar_string(self: "CIGAR") -> str:
+    def get_cigar_string(self: 'CIGAR') -> str:
         return self.cigar_string
 
-    def shrink_by_ref(self: "CIGAR", keep_size: int) -> "CIGAR":
+    def shrink_by_ref(self: 'CIGAR', keep_size: int) -> 'CIGAR':
         new_string: str
-        new_tuple: List[Tuple[int, str]] = []
+        new_tuple: list[tuple[int, str]] = []
         remain_size: int = keep_size
         for num, op in self.cigar_tuple:
             if op == 'I':
@@ -81,27 +59,13 @@ class CIGAR:
             else:
                 new_tuple.append((remain_size, op))
                 break
-        new_string = ''.join(['{}{}'.format(num, op) for num, op in new_tuple])
-        return CIGAR(
-            self.ref_start,
-            self.seq_start,
-            new_string
-        )
+        new_string = ''.join([f'{num}{op}' for num, op in new_tuple])
+        return CIGAR(self.ref_start, self.seq_start, new_string)
 
     def get_alignment(
-        self: "CIGAR",
-        refseq: List[Position],
-        seq: List[Position],
-        seqtype: Type[Position]
-    ) -> Tuple[List[Position], List[Position]]:
-        alignment: Tuple[
-            List[Position],
-            List[Position]
-        ] = _get_alignment(self, refseq, seq, seqtype)
-        return alignment
+        self: 'CIGAR', refseq: NAPositionList, seq: NAPositionList
+    ) -> tuple[NAPositionList, NAPositionList]:
+        return _get_alignment(self, refseq, seq)
 
-    def __repr__(self: "CIGAR") -> str:
-        return ('<CIGAR {!r} ref_start={!r} seq_start={!r}>'
-                .format(self.cigar_string,
-                        self.ref_start,
-                        self.seq_start))
+    def __repr__(self: 'CIGAR') -> str:
+        return f'<CIGAR {self.cigar_string!r} ref_start={self.ref_start!r} seq_start={self.seq_start!r}>'
