@@ -15,6 +15,11 @@ from postalign.models.na_position import NAPosition
 from postalign.models.sequence import Sequence
 from postalign.processors.codon_alignment import parse_gap_placement_score
 
+try:
+    from .pipeline_cases import INPUTS, STEPS
+except ImportError:  # run by generate.py
+    from pipeline_cases import INPUTS, STEPS
+
 DATA = Path(__file__).parent / 'data'
 
 # production command lines of the Sierra services, by sequence set
@@ -76,10 +81,31 @@ def run_sequences(name):
         files = ['-i', str(paths['paf']), '-p', str(paths['fasta']), '-o', str(output)]
         reference = str(DATA / profile['reference'])
         cli(['-f', 'PAF', *files, '-r', reference, *profile['args']], standalone_mode=False)
-        # split the text instead of parsing it: formatting must not change either
-        records = output.read_text()[2:-3].split('\n  },\n')
+        return digest_records(output.read_text())
+
+
+def digest_records(text):
+    """Return [(accession, digest)] of a save-json output"""
+    # split the text instead of parsing it: formatting must not change either
+    records = text[2:-3].split('\n  },\n')
     names = [json.loads(record + ('' if record.endswith('  }') else '}'))['Name'] for record in records]
     return [
         (name, hashlib.sha256(record.rstrip(' }\n').encode()).hexdigest()[:16])
         for name, record in zip(names, records, strict=True)
     ]
+
+
+def run_pipeline(case):
+    """Run one of ``pipeline_cases``; return the output"""
+    name, steps = case.split('-')
+    source = INPUTS[name]
+    with tempfile.TemporaryDirectory() as tmp:
+        paths = {key: Path(tmp) / key for key in ('input', 'sequences', 'reference')}
+        for key, path in paths.items():
+            path.write_text(source.get(key, ''))
+        output = Path(tmp) / 'output'
+        args = ['-f', source['format'], '-i', str(paths['input']), '-r', str(paths['reference']), '-o', str(output)]
+        if source['format'] == 'PAF':
+            args += ['-p', str(paths['sequences'])]
+        cli([*args, *STEPS[steps]], standalone_mode=False)
+        return output.read_text()

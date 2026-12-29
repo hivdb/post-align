@@ -15,6 +15,7 @@ All commands use `pipenv run` internally. Run them via `make`:
 |------------------------|--------------------------------------------------|
 | `make install-dev`     | Install dev dependencies via pipenv              |
 | `make test`            | Run test suite (`pytest tests/ -v`)              |
+| `make coverage`        | Test coverage of Python and Rust, fails below 90% |
 | `make lint`            | Run `ruff check` + `mypy`                        |
 | `make format`          | Run `ruff format` + `ruff check --fix`           |
 | `make build-rust`      | Build the Rust extension (after changes in `rust_ext`) |

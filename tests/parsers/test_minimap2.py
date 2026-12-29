@@ -1,0 +1,38 @@
+import io
+import sys
+from pathlib import Path
+
+import click
+import pytest
+
+from postalign.models import Message, NAPosition
+from postalign.parsers import minimap2
+
+
+def load(program: list[str]) -> list[str]:
+    messages: list[Message] = []
+    pairs = minimap2.load(
+        io.StringIO('>seq1\nATGGCT\n'), io.StringIO('>ref\nATGGCT\n'), NAPosition, messages, minimap2_execute=program
+    )
+    return [seq.seqtext_as_str for _, seq in pairs]
+
+
+def script(folder: Path, code: str) -> list[str]:
+    (folder / 'program.py').write_text(code)
+    return [sys.executable, str(folder / 'program.py')]
+
+
+def test_aligned(tmp_path: Path) -> None:
+    fields = ['1', '6', '0', '6', '+', 'ref', '6', '0', '6', '6', '6', '60', 'cg:Z:6M']
+    assert load(script(tmp_path, f'print({chr(9).join(fields)!r})')) == ['ATGGCT']
+
+
+def test_failure_shows_the_error_output(tmp_path: Path) -> None:
+    with pytest.raises(click.ClickException, match='out of memory'):
+        load(script(tmp_path, 'import sys; sys.exit("out of memory")'))
+
+
+def test_timeout_is_an_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(minimap2, 'DEFAULT_TIMEOUT', 0.1)
+    with pytest.raises(click.ClickException):
+        load(script(tmp_path, 'import time; time.sleep(60)'))
