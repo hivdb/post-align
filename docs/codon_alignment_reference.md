@@ -96,7 +96,7 @@ Identical signature and return type.  Passes the `NAPositionList` objects to
 | Function | Description |
 |----------|-------------|
 | `codon_align(refnas, seqnas, min_gap_distance, window_size, gps, ref_start, ref_end)` | Codon-align one pair.  Returns the new pair, or `None` if nothing changes. |
-| `codon_align_sam(input_fd, output_fd, refseq, steps, threads)` | Codon-align every read of a SAM stream, in parallel and in the input order.  `steps` are the options of the `codon-alignment` commands. |
+| `codon_align_sam(input_fd, output_fd, refseq, steps, threads, keep_frameshifts)` | Codon-align every read of a SAM stream, in parallel and in the input order.  `steps` are the options of the `codon-alignment` commands; `keep_frameshifts` is `save-sam --keep-frameshifts`. |
 | `gene_reports_json(refnas, seqnas, genes, trim_flag)` | The `GeneReports` value of one `save-json` record. |
 
 Types are declared in `stubs/postalign_rs/__init__.pyi`.
