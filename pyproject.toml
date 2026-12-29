@@ -19,6 +19,7 @@ classifiers = [
     "Intended Audience :: Developers",
     "Intended Audience :: Science/Research",
     "Operating System :: MacOS",
+    "Operating System :: Microsoft :: Windows",
     "Operating System :: POSIX :: Linux",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.11",
@@ -142,6 +143,7 @@ skip_covered = true
 [tool.cibuildwheel]
 # the wheel is built once per platform, by the first, and tested with all
 build = ["cp311-*", "cp313-*", "cp314-*"]
+skip = ["*-win32"]
 test-requires = ["pytest", "hypothesis"]
 test-sources = ["tests"]
 test-command = "python -m pytest tests -q"

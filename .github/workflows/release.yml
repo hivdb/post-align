@@ -50,8 +50,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # x86-64 and ARM, each for Linux (glibc and Alpine) and macOS
-        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, macos-15-intel]
+        # x86-64 and ARM, each for Linux (glibc and Alpine), macOS and Windows
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, macos-15-intel, windows-latest, windows-11-arm]
     steps:
       - uses: actions/checkout@v7
       - uses: pypa/cibuildwheel@v4.4.0

@@ -8,7 +8,6 @@ mod scoring;
 
 use std::fs::File;
 use std::io::{BufReader, BufWriter};
-use std::os::fd::{BorrowedFd, RawFd};
 
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
@@ -86,6 +85,25 @@ fn gene_reports_json(
     report::gene_reports(&refnas.nas, &seqnas.nas, &genes, trim_flag)
 }
 
+/// Open a duplicate of a file descriptor, so that closing it leaves the
+/// caller's file open.
+#[cfg(unix)]
+fn open_duplicate(_py: Python<'_>, fd: i32) -> PyResult<File> {
+    use std::os::fd::BorrowedFd;
+    if fd < 0 {
+        return Err(pyo3::exceptions::PyValueError::new_err("invalid file descriptor"));
+    }
+    Ok(unsafe { BorrowedFd::borrow_raw(fd) }.try_clone_to_owned()?.into())
+}
+
+/// Windows has handles; Python knows the one behind a file descriptor.
+#[cfg(windows)]
+fn open_duplicate(py: Python<'_>, fd: i32) -> PyResult<File> {
+    use std::os::windows::io::{BorrowedHandle, RawHandle};
+    let handle: isize = py.import("msvcrt")?.call_method1("get_osfhandle", (fd,))?.extract()?;
+    Ok(unsafe { BorrowedHandle::borrow_raw(handle as RawHandle) }.try_clone_to_owned()?.into())
+}
+
 /// Codon-align a SAM stream between two open file descriptors.
 ///
 /// `steps` are `(min_gap_distance, window_size, gap_placement_score, ref_start,
@@ -95,8 +113,8 @@ fn gene_reports_json(
 #[pyfunction]
 fn codon_align_sam(
     py: Python<'_>,
-    input_fd: RawFd,
-    output_fd: RawFd,
+    input_fd: i32,
+    output_fd: i32,
     refseq: &[u8],
     steps: Vec<(i64, i64, Bound<'_, PyDict>, i32, i32)>,
     threads: usize,
@@ -109,14 +127,8 @@ fn codon_align_sam(
             Ok(Params { keep_frameshifts, ..params })
         })
         .collect::<PyResult<Vec<_>>>()?;
-    // duplicated, so that closing them here leaves the caller's files open
-    let open = |fd: RawFd| -> PyResult<File> {
-        if fd < 0 {
-            return Err(pyo3::exceptions::PyValueError::new_err("invalid file descriptor"));
-        }
-        Ok(unsafe { BorrowedFd::borrow_raw(fd) }.try_clone_to_owned()?.into())
-    };
-    let (input, output) = (BufReader::new(open(input_fd)?), BufWriter::new(open(output_fd)?));
+    let input = BufReader::new(open_duplicate(py, input_fd)?);
+    let output = BufWriter::new(open_duplicate(py, output_fd)?);
     let pool = rayon::ThreadPoolBuilder::new()
         .num_threads(threads)
         .build()

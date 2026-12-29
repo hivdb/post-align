@@ -54,4 +54,6 @@ def load(
         if proc.returncode != 0:
             raise click.ClickException(f'Error happened during xecuting minimap2: {errs}')
         paffp = StringIO(outs)
-        return paf.load(paffp, seqpath.open(), refpath.open(), seqtype, messages)
+        # read before the folder is deleted: Windows cannot delete open files
+        seqfp, reffp = StringIO(seqpath.read_text()), StringIO(refpath.read_text())
+        return paf.load(paffp, seqfp, reffp, seqtype, messages)

@@ -69,6 +69,7 @@ sys.stdout.write((folder / 'result.paf').read_text())
 """
 
 
+@pytest.mark.skipif(sys.platform == 'win32', reason='Windows cannot start the stand-in, a script, by name')
 @pytest.mark.parametrize('name', ['hiv1_env', 'hiv2_a', 'hbv'])
 def test_minimap2_pipeline(name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """The command of the Sierra services: sequences in, JSON out"""
@@ -102,7 +103,7 @@ def test_minimap2_pipeline(name: str, tmp_path: Path, monkeypatch: pytest.Monkey
 
 
 def run_sam(tmp_path: Path, text: str, *save_args: str) -> str:
-    (tmp_path / 'in.sam').write_text(text)
+    (tmp_path / 'in.sam').write_text(text, newline='\n')
     args = ['-f', 'SAM', '-i', str(tmp_path / 'in.sam'), '-o', str(tmp_path / 'out.sam'), '-r', HIV1_REFERENCE]
     cli([*args, *HIV1_STEPS, 'save-sam', *save_args], standalone_mode=False)
     return (tmp_path / 'out.sam').read_text()
@@ -136,7 +137,7 @@ def test_large_sam_keeps_order(tmp_path: Path) -> None:
     ],
 )
 def test_sam_usage_errors(tmp_path: Path, args: list[str], message: str) -> None:
-    (tmp_path / 'in.sam').write_text('')
+    (tmp_path / 'in.sam').write_text('', newline='\n')
     options = ['-i', str(tmp_path / 'in.sam'), '-o', str(tmp_path / 'out.sam'), '-r', HIV1_REFERENCE]
     result = CliRunner().invoke(cli, [*options, *args])
     assert result.exit_code == 1
@@ -146,7 +147,7 @@ def test_sam_usage_errors(tmp_path: Path, args: list[str], message: str) -> None
 def test_sam_deletion_moves_to_codon(tmp_path: Path) -> None:
     (tmp_path / 'ref.fa').write_text('>ref\nATGGCTTGGAAACATCCCGATTTCGGATGC\n')
     read = 'r1\t0\tref\t1\t60\t{}\t*\t0\t0\tATGGCTTGGCCCGATTTCGGATGC\t*\n'
-    (tmp_path / 'in.sam').write_text(read.format('8M6D16M'))
+    (tmp_path / 'in.sam').write_text(read.format('8M6D16M'), newline='\n')
     files = ['-i', str(tmp_path / 'in.sam'), '-o', str(tmp_path / 'out.sam'), '-r', str(tmp_path / 'ref.fa')]
     cli(['-f', 'SAM', *files, 'codon-alignment', '1', '30', 'save-sam'], standalone_mode=False)
     assert (tmp_path / 'out.sam').read_text() == read.format('9M6D15M')
@@ -175,7 +176,7 @@ GENE = 'ATGGCTTGGAAACATCCCGATTTCGGATGC'
 def test_unusable_reads_are_unchanged(tmp_path: Path, pos: str, cigar: str, seq: str) -> None:
     (tmp_path / 'ref.fa').write_text(f'>ref\n{GENE}\n')
     read = f'r1\t0\tref\t{pos}\t60\t{cigar}\t*\t0\t0\t{seq}\t*\n'
-    (tmp_path / 'in.sam').write_text(read)
+    (tmp_path / 'in.sam').write_text(read, newline='\n')
     files = ['-i', str(tmp_path / 'in.sam'), '-o', str(tmp_path / 'out.sam'), '-r', str(tmp_path / 'ref.fa')]
     cli(['-q', '-f', 'SAM', *files, 'codon-alignment', '1', '30', 'save-sam'], standalone_mode=False)
     assert (tmp_path / 'out.sam').read_text() == read
@@ -185,7 +186,7 @@ def test_unusable_reads_are_unchanged(tmp_path: Path, pos: str, cigar: str, seq:
 def test_reads_outside_the_gene_are_unchanged(tmp_path: Path, start: str, end: str) -> None:
     (tmp_path / 'ref.fa').write_text(f'>ref\n{GENE}\n')
     read = 'r1\t0\tref\t7\t60\t5M3D6M\t*\t0\t0\tTGGAACCCGAT\t*\n'
-    (tmp_path / 'in.sam').write_text(read)
+    (tmp_path / 'in.sam').write_text(read, newline='\n')
     files = ['-i', str(tmp_path / 'in.sam'), '-o', str(tmp_path / 'out.sam'), '-r', str(tmp_path / 'ref.fa')]
     cli(['-q', '-f', 'SAM', *files, 'codon-alignment', start, end, 'save-sam'], standalone_mode=False)
     assert (tmp_path / 'out.sam').read_text() == read

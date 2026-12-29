@@ -8,7 +8,7 @@ A post alignment toolkit for refining pairwise/multiple alignment sequences.
 pip install post-align
 ```
 
-Needs Python 3.11 or later, on Linux (glibc or Alpine) or macOS. Aligning
+Needs Python 3.11 or later, on Linux (glibc or Alpine), macOS or Windows. Aligning
 sequences that are not aligned yet (`-f MINIMAP2`) also needs
 [minimap2](https://github.com/lh3/minimap2) on the `PATH`.
 
