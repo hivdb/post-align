@@ -69,22 +69,17 @@ production (8e2ee11, compiled with Cython).
 
 ### Prerequisites
 
-- Python 3.13 (the package itself supports 3.11 and later)
+- [uv](https://docs.astral.sh/uv/), which also installs Python
 - Rust toolchain
-- pipenv
 
 ### Setup
 
 ```bash
-pipenv install --dev
+make install-dev
 ```
 
-This also compiles the Rust module. Compile it again after a change in
-`rust_ext`:
-
-```bash
-make build-rust
-```
+This also compiles the Rust module. `uv run` compiles it again after a change in
+`rust_ext`.
 
 The Python backend (`codon-alignment --backend python`) is a readable
 reference of the algorithm. `make build-ext` compiles it with Cython.

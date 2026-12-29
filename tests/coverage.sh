@@ -9,7 +9,7 @@ export CARGO_TARGET_DIR=$root/build/coverage
 cd rust_ext
 environment=$(cargo llvm-cov show-env --sh)
 eval "$environment"
-cargo llvm-cov clean --profraw-only
+cargo llvm-cov clean --workspace  # results of older builds would count as not covered
 cargo test --release --no-default-features
 cargo build --release
 

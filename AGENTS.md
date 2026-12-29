@@ -9,11 +9,11 @@
 
 ## Common Commands
 
-All commands use `pipenv run` internally. Run them via `make`:
+All commands use `uv run` internally. Run them via `make`:
 
 | Command                | Description                                      |
 |------------------------|--------------------------------------------------|
-| `make install-dev`     | Install dev dependencies via pipenv              |
+| `make install-dev`     | Install dependencies with uv, compile Rust       |
 | `make test`            | Run test suite (`pytest tests/ -v`)              |
 | `make coverage`        | Test coverage of Python and Rust, fails below 90% |
 | `make lint`            | Run `ruff check` + `mypy`                        |
@@ -41,10 +41,10 @@ All commands use `pipenv run` internally. Run them via `make`:
 
 ```sh
 # Good
-pipenv run python /tmp/my_smoke_test.py
+uv run python /tmp/my_smoke_test.py
 
 # Bad — will hang
-pipenv run python -c "$(cat <<'EOF'
+uv run python -c "$(cat <<'EOF'
 ...large code block...
 EOF
 )"

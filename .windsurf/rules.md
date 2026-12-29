@@ -7,10 +7,10 @@ HIV bioinformatics post-alignment toolkit. Refines pairwise/multiple alignment s
 - **Strict mypy**: config in `pyproject.toml` `[tool.mypy]`. All functions must have type annotations.
 - **Ruff**: linting and formatting via `[tool.ruff]` in `pyproject.toml`. Run `ruff check` and `ruff format`.
 - **Cython decorators**: hot-path functions use `@cython.cfunc`, `@cython.inline`, `@cython.returns()` for optional Cython compilation. These are no-ops in pure Python mode.
-- **Python >= 3.13** required.
+- **Python >= 3.11** required.
 - **Type hints**: use lowercase builtins (`list`, `dict`, `set`, `tuple`) — do NOT import from `typing`. Use `X | Y` union syntax instead of `Union[X, Y]`, `X | None` instead of `Optional[X]`.
-- **pipenv** is the mandatory dependency manager. Use `pipenv install --dev` and `pipenv run` for all commands.
-- **Dependency management**: runtime dependencies live in `pyproject.toml` `[project.dependencies]`. `Pipfile` references the project via `post-align = {editable = true, path = "."}` so there's a single source of truth. Dev-only dependencies (pytest, ruff, mypy, etc.) stay in `Pipfile` `[dev-packages]`. No `requirements.txt`.
+- **uv** is the mandatory dependency manager. Use `uv sync` and `uv run` for all commands.
+- **Dependency management**: runtime dependencies live in `pyproject.toml` `[project.dependencies]`, dev-only dependencies (pytest, ruff, mypy, etc.) in `[dependency-groups]`. `uv.lock` pins them. No `requirements.txt`.
 
 ## Architecture
 - **NAPosition**: core per-nucleotide data model (`postalign/models/na_position.py`). Has `notation` (int), `pos` (int), `flag` (PositionFlag), `is_gap` (bool), `payload`.
@@ -28,7 +28,7 @@ HIV bioinformatics post-alignment toolkit. Refines pairwise/multiple alignment s
 ## Maintenance Scripts
 - **All maintenance scripts must have entrypoints from `Makefile`.**
 - Available targets: `make test`, `make lint`, `make format`, `make benchmark`, `make benchmark-report`, `make build-ext`, `make install-dev`, `make clean`.
-- All `make` targets use `pipenv run` internally.
+- All `make` targets use `uv run` internally.
 
 ## Performance Tiers
 - **T1**: Original code (baseline)

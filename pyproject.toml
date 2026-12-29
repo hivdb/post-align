@@ -11,7 +11,8 @@ license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.11"
 authors = [
-    {name = "Philip Tzou", email = "philiptz@stanford.edu"},
+    {name = "Philip Tzou"},
+    {name = "HIVDB Team", email = "hivdbteam@lists.stanford.edu"},
 ]
 classifiers = [
     "Development Status :: 3 - Alpha",
@@ -35,23 +36,34 @@ dependencies = [
     "cython>=3.0",
 ]
 
-[project.optional-dependencies]
-dev = [
-    "mypy",
-    "ruff",
-    "types-setuptools",
-    "pytest",
-    "pytest-benchmark",
-    "pytest-cov",
-    "hypothesis",
-    "matplotlib",
-]
-
 [project.urls]
 Homepage = "https://github.com/hivdb/post-align"
 
 [project.scripts]
 postalign = "postalign.entry:cli"
+
+[dependency-groups]
+dev = [
+    "hypothesis",
+    "matplotlib",
+    "mypy",
+    "pytest",
+    "pytest-benchmark",
+    "pytest-cov",
+    "ruff",
+    "setuptools>=77",
+    "types-setuptools",
+]
+
+# compile the Rust extension again when one of these files changes
+[tool.uv]
+cache-keys = [
+    {file = "pyproject.toml"},
+    {file = "setup.py"},
+    {file = "postalign/version.py"},
+    {file = "rust_ext/Cargo.*"},
+    {file = "rust_ext/src/*.rs"},
+]
 
 [tool.setuptools.dynamic]
 version = {attr = "postalign.version.VERSION"}
@@ -137,3 +149,7 @@ test-command = "python -m pytest tests -q"
 [tool.cibuildwheel.linux]
 before-all = "curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal"
 environment = {PATH = "$HOME/.cargo/bin:$PATH"}
+
+[tool.cibuildwheel.macos]
+# the oldest version that Rust supports on x86-64; ARM starts at 11.0
+environment = {MACOSX_DEPLOYMENT_TARGET = "10.12"}
