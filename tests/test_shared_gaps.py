@@ -42,8 +42,8 @@ def test_deletion_with_error(tmp_path: Path, begin: int, end: int, new: str) -> 
 
 def test_common_deletion_is_no_error(tmp_path: Path) -> None:
     read = (1, '68M8D50M', REF[:68] + REF[76:])
-    assert realign(tmp_path, [DELETED] * 6 + [read] * 2)[-1] == read[:2]
-    assert realign(tmp_path, [DELETED] * 7 + [read] * 2)[-1] == (1, '67M8D51M')
+    assert realign(tmp_path, [DELETED] * 4 + [read] * 2)[-1] == read[:2]
+    assert realign(tmp_path, [DELETED] * 5 + [read] * 2)[-1] == (1, '67M8D51M')
 
 
 def test_no_room_to_move(tmp_path: Path) -> None:
@@ -79,7 +79,7 @@ def test_deletion_error_in_homopolymer(tmp_path: Path) -> None:
     full = (1, '36M', ref)
     read = (1, '8M3D25M', ref[:8] + ref[11:])
     assert realign(tmp_path, [full] * 4 + [read], ref=ref)[-1] == read[:2]
-    # a deletion that a quarter of the reads have can be real
-    assert realign(tmp_path, [full] * 6 + [read] * 2, ref=ref)[-1] == (1, '9M3D24M')
-    assert realign(tmp_path, [full] * 7 + [read] * 2, ref=ref)[-1] == read[:2]
+    # a deletion that a third of the reads have can be real
+    assert realign(tmp_path, [full] * 4 + [read] * 2, ref=ref)[-1] == (1, '9M3D24M')
+    assert realign(tmp_path, [full] * 5 + [read] * 2, ref=ref)[-1] == read[:2]
     assert realign(tmp_path, [full] * 3 + [read], '--threads=1', ref=ref)[-1] == (1, '9M3D24M')

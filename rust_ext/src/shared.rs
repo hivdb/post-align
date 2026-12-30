@@ -17,8 +17,9 @@ use crate::ends::{in_read, in_ref, size, Cigar};
 /// A gap is shared if at least this percentage of the reads has it.
 pub const SHARED: usize = 50;
 /// Missing bases of a homopolymer can be a real deletion from this percentage on.
-/// Nanopore reads can lack three of seven A in about 20% of the reads.
-pub const COMMON: usize = 25;
+/// Three of seven A can be missing in 20% of all Nanopore reads, and by chance in
+/// more of a small sample.
+pub const COMMON: usize = 33;
 /// Difference to the length of the shared deletion that can be an error.
 const MAX_LENGTH_ERROR: usize = 2;
 /// Bases that move from one side of a deletion to the other.
