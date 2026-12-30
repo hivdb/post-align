@@ -3,19 +3,22 @@
 //! A single read cannot tell a sequencing error from a real gap that the
 //! aligner placed badly; all reads together can.
 //!
-//! - A shared gap that is not whole codons is part of the sample. The gaps next
+//! - A shared gap that is not whole codons is part of the sample. Other gaps next
 //!   to it stay as the aligner placed them, so that the reads still agree and
 //!   a later step can solve the frameshift from the consensus of all reads.
 //! - A shared deletion of whole codons looks longer or shorter in reads with an
 //!   error next to it. Their deletion moves to the start or end of the shared
 //!   one, so that the codon next to the deletion is complete.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use crate::ends::{in_read, in_ref, size, Cigar};
 
-/// A gap is shared if one in this number of reads has it.
-const SHARED_ONE_IN: usize = 2;
+/// A gap is shared if at least this percentage of the reads has it.
+pub const SHARED: usize = 50;
+/// Missing bases of a homopolymer can be a real deletion from this percentage on.
+/// Nanopore reads can lack three of seven A in about 20% of the reads.
+pub const COMMON: usize = 25;
 /// Difference to the length of the shared deletion that can be an error.
 const MAX_LENGTH_ERROR: usize = 2;
 /// Bases that move from one side of a deletion to the other.
@@ -23,7 +26,8 @@ const MAX_MOVE: usize = 2;
 
 /// Number of reference bases before the gap, `I` or `D`, length.
 pub type Gap = (usize, u8, usize);
-pub type SharedGaps = HashSet<Gap>;
+/// Gaps that at least [`COMMON`] percent of the reads have, with the percentage.
+pub type CommonGaps = HashMap<Gap, usize>;
 
 /// Gaps and depth, counted in a part of the reads.
 pub struct GapCounts {
@@ -61,7 +65,7 @@ impl GapCounts {
         other.gaps.into_iter().for_each(|(gap, n)| *self.gaps.entry(gap).or_default() += n);
     }
 
-    pub fn shared(self) -> SharedGaps {
+    pub fn common(self) -> CommonGaps {
         // reads with a base on both sides of each position
         let mut spanning = Vec::with_capacity(self.starts.len());
         let mut depth = 0;
@@ -70,16 +74,26 @@ impl GapCounts {
             spanning.push(depth);
             depth += starts;
         }
-        let is_shared = |&(gap, n): &(Gap, usize)| n >= 2 && n * SHARED_ONE_IN >= spanning[gap.0];
-        self.gaps.into_iter().filter(is_shared).map(|(gap, _)| gap).collect()
+        let percentage = |(gap, n): (Gap, usize)| (gap, n * 100 / spanning[gap.0].max(n));
+        let is_common = |one: &(Gap, usize)| one.1 >= COMMON;
+        self.gaps.into_iter().filter(|one| one.1 >= 2).map(percentage).filter(is_common).collect()
     }
 }
 
-/// Shared deletions of whole codons, by position.
-pub fn shared_deletions(gaps: &SharedGaps) -> Vec<(usize, usize)> {
-    let mut results: Vec<_> = gaps.iter().filter(|gap| gap.1 == b'D').map(|gap| (gap.0, gap.0 + gap.2)).collect();
-    results.sort_unstable();
-    results
+/// Deletions of codon-aligned reads.
+pub struct Deletions {
+    /// Shared deletions of whole codons, by position.
+    pub shared: Vec<(usize, usize)>,
+    common: CommonGaps,
+}
+
+impl Deletions {
+    pub fn new(common: CommonGaps) -> Self {
+        let is_shared = |(gap, percentage): &(&Gap, &usize)| gap.2 % 3 == 0 && **percentage >= SHARED;
+        let mut shared: Vec<_> = common.iter().filter(is_shared).map(|(gap, _)| (gap.0, gap.0 + gap.2)).collect();
+        shared.sort_unstable();
+        Deletions { shared, common }
+    }
 }
 
 /// Move deletions with an error to the shared deletion that they overlap.
@@ -89,12 +103,15 @@ pub fn move_deletions(
     cigar: &[(usize, u8)],
     seq: &[u8],
     refseq: &[u8],
-    shared: &[(usize, usize)],
+    deletions: &Deletions,
 ) -> Option<Cigar> {
+    let shared = &deletions.shared[..];
     let mut new: Option<Cigar> = None;
     let (mut ref_idx, mut seq_idx) = (start, 0);
     for (i, &(len, op)) in cigar.iter().enumerate() {
-        if op == b'D' && len % 3 != 0 && i > 0 && i + 1 < cigar.len() {
+        // a common deletion is not an error
+        let is_error = op == b'D' && len % 3 != 0 && !deletions.common.contains_key(&(ref_idx, op, len));
+        if is_error && i > 0 && i + 1 < cigar.len() {
             let (begin, end) = (ref_idx, ref_idx + len);
             let is_same = |&&(s, e): &&(usize, usize)| s < end && begin < e && (e - s).abs_diff(len) <= MAX_LENGTH_ERROR;
             let first = shared.partition_point(|one| one.0 + len + MAX_LENGTH_ERROR < begin);

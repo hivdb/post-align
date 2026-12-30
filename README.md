@@ -60,8 +60,8 @@ samtools view -h sample.bam | \
   of a sequencing error, moves next to it. Whole-codon gaps close to a shared
   frameshift stay in place, so that the reads still agree there; solve such a
   frameshift from their consensus. A deletion inside a run of six or more
-  identical bases that fewer reads have is taken for a sequencing error and
-  stays in place too.
+  identical bases also stays in place if less than 25% of the reads have it: it
+  is probably a sequencing error.
   This needs all reads, which wait in compressed temporary files (in `TMPDIR`).
 - `POS`, `CIGAR` and `NM` are updated. `MD`, `cs` and `cg` are dropped from
   changed reads, because they no longer apply.

@@ -16,7 +16,7 @@ use rayon::prelude::*;
 use crate::core::{self, Na, Params};
 use crate::ends::{Counts, Realigner, TemplateCounts};
 use crate::scoring::{is_gap, GAP};
-use crate::shared::{move_deletions, shared_deletions, Gap, GapCounts, SharedGaps};
+use crate::shared::{move_deletions, CommonGaps, Deletions, Gap, GapCounts};
 
 const CHUNK_BYTES: usize = 32 << 20;
 
@@ -365,7 +365,7 @@ pub fn realign_ends<R: BufRead>(
     steps: &[Params],
 ) -> io::Result<usize> {
     // without frameshifts, there are no deletions with an error
-    let is_deletion = |gap: Gap| gap.1 == b'D' && gap.2 % 3 == 0 && steps.iter().any(|step| step.keep_frameshifts);
+    let is_deletion = |gap: Gap| gap.1 == b'D' && steps.iter().any(|step| step.keep_frameshifts);
     let new_counts = || (Counts::new(refseq.len(), steps), GapCounts::new(refseq.len()));
     let (mut counts, mut gap_counts) = new_counts();
     for_each_piece(
@@ -385,8 +385,8 @@ pub fn realign_ends<R: BufRead>(
         },
     )?;
     let insertions = counts.common_insertions();
-    let deletions = shared_deletions(&gap_counts.shared());
-    if insertions.is_empty() && deletions.is_empty() {
+    let deletions = Deletions::new(gap_counts.common());
+    if insertions.is_empty() && deletions.shared.is_empty() {
         io::copy(&mut open()?, &mut output)?;
         output.flush()?;
         return Ok(0);
@@ -432,7 +432,7 @@ fn realign_line(
     line: &[u8],
     refseq: &[u8],
     realigner: &Realigner,
-    deletions: &[(usize, usize)],
+    deletions: &Deletions,
     out: &mut Vec<u8>,
 ) -> bool {
     if let Some(record) = parse_for_ends(line, refseq) {
@@ -472,8 +472,8 @@ impl Spool {
     }
 }
 
-/// Copy a SAM stream and find the gaps that most reads share.
-fn find_shared_gaps(input: impl BufRead, mut output: impl Write, refseq: &[u8]) -> io::Result<SharedGaps> {
+/// Copy a SAM stream and find the gaps that many reads have.
+fn find_common_gaps(input: impl BufRead, mut output: impl Write, refseq: &[u8]) -> io::Result<CommonGaps> {
     let mut counts = GapCounts::new(refseq.len());
     for_each_piece(
         input,
@@ -494,7 +494,7 @@ fn find_shared_gaps(input: impl BufRead, mut output: impl Write, refseq: &[u8]) 
             output.write_all(&text)
         },
     )?;
-    Ok(counts.shared())
+    Ok(counts.common())
 }
 
 /// [`align_sam`], then [`realign_ends`]. The reads wait in compressed temporary
@@ -505,10 +505,10 @@ pub fn align_sam_and_ends(
     refseq: &[u8],
     steps: &[Params],
 ) -> io::Result<Stats> {
-    let (spool, shared) = Spool::new(|file| find_shared_gaps(input, file, refseq))?;
-    let shared = Arc::new(shared);
-    let with_shared = |step: &Params| Params { shared_gaps: Some(shared.clone()), ..step.clone() };
-    let steps: Vec<Params> = steps.iter().map(with_shared).collect();
+    let (spool, common) = Spool::new(|file| find_common_gaps(input, file, refseq))?;
+    let common = Arc::new(common);
+    let with_common = |step: &Params| Params { common_gaps: Some(common.clone()), ..step.clone() };
+    let steps: Vec<Params> = steps.iter().map(with_common).collect();
     let (aligned, mut stats) = Spool::new(|file| align_sam(spool.open()?, file, refseq, &steps))?;
     drop(spool);
     stats.changed += realign_ends(|| aligned.open(), output, refseq, &steps)?;
@@ -528,7 +528,7 @@ mod tests {
             ref_start: 1,
             ref_end,
             keep_frameshifts: false,
-            shared_gaps: None,
+            common_gaps: None,
         }
     }
 

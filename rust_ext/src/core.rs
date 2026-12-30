@@ -17,7 +17,7 @@
 use std::sync::Arc;
 
 use crate::scoring::{self, is_gap, BASE_CODE, CODE_GAP, CODE_OTHER};
-use crate::shared::SharedGaps;
+use crate::shared::{CommonGaps, COMMON, SHARED};
 
 /// One side of an alignment column.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -55,8 +55,8 @@ pub struct Params {
     pub ref_end: i32,
     /// For sequencing reads: leave gaps that are not whole codons where they are.
     pub keep_frameshifts: bool,
-    /// Gaps that most reads have, if known, see [`crate::shared`].
-    pub shared_gaps: Option<Arc<SharedGaps>>,
+    /// Gaps that many reads have, if known, see [`crate::shared`].
+    pub common_gaps: Option<Arc<CommonGaps>>,
 }
 
 /// Replacement for columns `start..end` of the input alignment.
@@ -360,9 +360,10 @@ fn push_codon_starts(starts: &mut Vec<usize>, refnas: &[Na], from: usize, to: us
 /// Codons whose gaps stay in place: those with a gap that is not whole codons,
 /// and those of a whole-codon gap that shares a codon with such a gap.
 ///
-/// If the gaps of the other reads are known, a whole-codon gap also stays if it
-/// is close to a frameshift that most reads have, or if it is an error in the
-/// length of a homopolymer: it would look like a deleted codon.
+/// If the gaps of the other reads are known, a whole-codon gap that most reads do
+/// not have also stays if it is close to a frameshift that most reads have, or if
+/// it is an error in the length of a homopolymer: it would look like a deleted
+/// codon.
 fn find_kept_codons(refnas: &[Na], seqnas: &[Na], starts: &[usize], params: &Params) -> Vec<bool> {
     let n_codons = starts.len() - 1;
     let mut kept = vec![false; n_codons];
@@ -381,24 +382,25 @@ fn find_kept_codons(refnas: &[Na], seqnas: &[Na], starts: &[usize], params: &Par
             let codons = codon_of(start).unwrap_or(0)..(last + 1).min(n_codons);
             let is_whole = run.len() % 3 == 0;
             let in_ref = refnas[start].is_gap();
-            let is_shared = params.shared_gaps.as_ref().map(|gaps| {
+            let percentage = params.common_gaps.as_ref().map(|gaps| {
                 let before = refnas[..start].iter().rfind(|n| !n.is_gap()).map_or(0, |n| n.pos as usize);
-                gaps.contains(&(before, if in_ref { b'I' } else { b'D' }, run.len()))
+                gaps.get(&(before, if in_ref { b'I' } else { b'D' }, run.len())).copied().unwrap_or(0)
             });
+            let is_shared = percentage.is_some_and(|n| n >= SHARED);
             let run = GapRun { in_ref, start, end, frame: 0 };
-            if !is_whole || is_shared == Some(false) && is_homopolymer_slip(refnas, seqnas, &run) {
+            if !is_whole || percentage.is_some_and(|n| n < COMMON) && is_homopolymer_slip(refnas, seqnas, &run) {
                 kept[codons].fill(true);
             } else {
-                whole.push((codons, start, end));
+                whole.push((codons, start, end, is_shared));
             }
-            if !is_whole && is_shared == Some(true) {
+            if !is_whole && is_shared {
                 shared.push((start, end));
             }
         }
     }
     let distance = params.min_gap_distance.max(0) as usize;
-    for (codons, start, end) in &whole {
-        if shared.iter().any(|&(s, e)| s <= end + distance && *start <= e + distance) {
+    for (codons, start, end, is_shared) in &whole {
+        if !is_shared && shared.iter().any(|&(s, e)| s <= end + distance && *start <= e + distance) {
             kept[codons.clone()].fill(true);
         }
     }
@@ -406,7 +408,7 @@ fn find_kept_codons(refnas: &[Na], seqnas: &[Na], starts: &[usize], params: &Par
     let mut is_changed = true;
     while is_changed {
         is_changed = false;
-        whole.retain(|(codons, _, _)| {
+        whole.retain(|(codons, ..)| {
             let touches = kept[codons.clone()].contains(&true);
             if touches {
                 kept[codons.clone()].fill(true);

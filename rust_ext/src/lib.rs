@@ -48,7 +48,7 @@ fn make_params(
         ref_start,
         ref_end,
         keep_frameshifts: false,
-        shared_gaps: None,
+        common_gaps: None,
     })
 }
 
