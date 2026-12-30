@@ -101,3 +101,19 @@ def test_all_stay_if_many_reads_are_bad(tmp_path: Path) -> None:
     bad = (1, '68M8D50M', mutate(seq, 57, 60, 63, 73, 76))
     assert realign(tmp_path, [DELETED] * 11 + [read] + [bad] * 4)[11] == (1, '66M9D1M1I50M')
     assert realign(tmp_path, [DELETED] * 11 + [read] + [bad] * 5)[11] == read[:2]
+
+
+def test_short_reads(tmp_path: Path) -> None:
+    """Too short for 24 bases on both sides of the gaps, 12 have to be enough"""
+    ref, inserted = REF[:120], 'GAGCCAGAA'
+    seq = ref[:51] + ref[54:63] + inserted + ref[63:]
+    reads = [(37 + i, f'{15 - i}M3D9M9I{15 + i}M', seq[36 + i : 84 + i]) for i in range(3)]
+    # one read ends with the first inserted bases, the other one after them
+    ends = [(20, '32M3D9M3S', seq[19:63]), (20, '32M3D9M12S', seq[19:72])]
+    results = realign(tmp_path, reads * 3 + ends, ref=ref)
+    assert results == [read[:2] for read in reads * 3] + [(20, '32M3D6M6S'), (20, '32M3D9M9I3M')]
+
+
+def test_long_rare_insertion(tmp_path: Path) -> None:
+    read = (1, '66M3000I60M', REF[:66] + 'ACGTTC' * 500 + REF[66:])
+    assert realign(tmp_path, [DELETED] * 4 + [read])[-1] == read[:2]

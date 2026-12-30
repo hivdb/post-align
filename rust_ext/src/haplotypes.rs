@@ -41,7 +41,10 @@ const RARE_GAP: usize = 3;
 const MAX_ERRORS: usize = 15;
 /// Percentage of the reads that have to be good enough to change those of a region.
 const MIN_CLEAR: usize = 75;
-/// Reads to check this with.
+/// Reads that end soon after a region only count if there are few others: fewer
+/// than this percentage of them.
+const MIN_LONG: usize = 10;
+/// Reads to check [`MIN_CLEAR`] with.
 const SAMPLE: usize = 500;
 
 // scores of minimap2 for reads
@@ -132,6 +135,34 @@ fn part(cigar: &[(usize, u8)], from: Cut, to: Cut) -> Cigar {
     ops
 }
 
+/// Reads that span a region.
+#[derive(Default)]
+struct Spanning {
+    /// Grouped by their common gaps.
+    groups: HashMap<Vec<Gap>, Group>,
+    /// Bases of the first reads.
+    sample: Vec<Vec<u8>>,
+}
+
+impl Spanning {
+    fn len(&self) -> usize {
+        self.groups.values().map(|one| one.n).sum()
+    }
+
+    fn merge(&mut self, other: Spanning) {
+        let n = SAMPLE - self.sample.len();
+        self.sample.extend(other.sample.into_iter().take(n));
+        for (gaps, group) in other.groups {
+            let sum = self.groups.entry(gaps).or_default();
+            sum.n += group.n;
+            sum.columns.resize(group.columns.len(), [0; 4]);
+            for (a, b) in sum.columns.iter_mut().zip(group.columns) {
+                (0..4).for_each(|base| a[base] += b[base]);
+            }
+        }
+    }
+}
+
 /// Reads with the same common gaps.
 #[derive(Default)]
 struct Group {
@@ -140,31 +171,30 @@ struct Group {
     columns: Vec<[u32; 4]>,
 }
 
-/// The reads that span the regions, grouped by their common gaps. Counted in a
-/// part of the reads.
+/// The reads that span the regions. Counted in a part of the reads.
 pub struct Groups<'a> {
     regions: &'a [Region],
-    groups: Vec<HashMap<Vec<Gap>, Group>>,
-    /// By region, the bases of the first reads.
-    samples: Vec<Vec<Vec<u8>>>,
+    /// By region, the reads with at least [`FLANK`] more bases on both sides, and
+    /// the others: a gap close to the end of a read can be hidden.
+    spanning: Vec<[Spanning; 2]>,
 }
 
 impl<'a> Groups<'a> {
     pub fn new(regions: &'a [Region]) -> Self {
-        let groups = regions.iter().map(|_| HashMap::new()).collect();
-        Groups { regions, groups, samples: vec![Vec::new(); regions.len()] }
+        Groups { regions, spanning: regions.iter().map(|_| Default::default()).collect() }
     }
 
     /// Count a read. `start` is the number of reference bases before it.
     pub fn add(&mut self, start: usize, cigar: &[(usize, u8)], seq: &[u8]) {
         let end = start + size(cigar, in_ref);
-        // a gap close to the end of a read can be hidden
-        let first = self.regions.partition_point(|one| one.start < start + FLANK);
-        let spanned = self.regions.iter().zip(&mut self.groups).zip(&mut self.samples).skip(first);
-        for ((region, groups), sample) in spanned.take_while(|((one, _), _)| one.end + FLANK <= end) {
+        let first = self.regions.partition_point(|one| one.start < start);
+        let spanned = self.regions.iter().zip(&mut self.spanning).skip(first);
+        for (region, spanning) in spanned.take_while(|(one, _)| one.end <= end) {
             let from = cut(start, cigar, region.start, true);
             let to = cut(start, cigar, region.end, false);
             let (Some(from), Some(to)) = (from, to) else { continue };
+            let is_near_end = region.start < start + FLANK || region.end + FLANK > end;
+            let Spanning { groups, sample } = &mut spanning[is_near_end as usize];
             let read = &seq[from.seq_idx..to.seq_idx];
             if sample.len() < SAMPLE {
                 sample.push(read.to_ascii_uppercase());
@@ -174,29 +204,21 @@ impl<'a> Groups<'a> {
     }
 
     pub fn merge(&mut self, other: Groups) {
-        for (mine, theirs) in self.samples.iter_mut().zip(other.samples) {
-            let n = SAMPLE - mine.len();
-            mine.extend(theirs.into_iter().take(n));
-        }
-        for (mine, theirs) in self.groups.iter_mut().zip(other.groups) {
-            for (gaps, group) in theirs {
-                let sum = mine.entry(gaps).or_default();
-                sum.n += group.n;
-                sum.columns.resize(group.columns.len(), [0; 4]);
-                for (a, b) in sum.columns.iter_mut().zip(group.columns) {
-                    (0..4).for_each(|base| a[base] += b[base]);
-                }
-            }
+        for (mine, theirs) in self.spanning.iter_mut().flatten().zip(other.spanning.into_iter().flatten()) {
+            mine.merge(theirs);
         }
     }
 
     pub fn aligner(self, refseq: &'a [u8]) -> Aligner<'a> {
-        let parts = self.regions.iter().zip(self.groups).zip(self.samples);
-        let haplotypes = parts.map(|((region, groups), sample)| {
-            let haplotypes = find_haplotypes(region, groups, refseq);
+        let haplotypes = self.regions.iter().zip(self.spanning).map(|(region, [mut reads, near_end])| {
+            // the reads can be too short for more bases on both sides
+            if reads.len() * 100 < near_end.len() * MIN_LONG {
+                reads.merge(near_end);
+            }
+            let haplotypes = find_haplotypes(region, reads.groups, refseq);
             // If many reads stay as they are, the others would only differ from them
-            let n_clear = sample.iter().filter(|read| align_spanning(read, &haplotypes).is_some()).count();
-            if n_clear * 100 >= sample.len() * MIN_CLEAR { haplotypes } else { Vec::new() }
+            let n_clear = reads.sample.iter().filter(|read| align_spanning(read, &haplotypes).is_some()).count();
+            if n_clear * 100 >= reads.sample.len() * MIN_CLEAR { haplotypes } else { Vec::new() }
         });
         let haplotypes = haplotypes.collect();
         Aligner { regions: self.regions, haplotypes }
@@ -562,6 +584,10 @@ fn align_spanning(read: &[u8], haplotypes: &[Haplotype]) -> Option<Vec<Option<Ba
             continue;
         }
         let net = one.inner.len() as isize - read.len() as isize;
+        // too different to be clear
+        if net.unsigned_abs() * 100 > (one.inner.len() + read.len()) * MAX_ERRORS {
+            continue;
+        }
         let shift = net.min(0) - BAND..net.max(0) + BAND + 1;
         let Some(mut fit) = align(read, one.inner(), shift, (false, false), (0, 0)) else { continue };
         fit.start.1 += one.inner.start;
