@@ -9,9 +9,10 @@
 //! 4. Move the remaining gaps of each sequence codon to the codon end.
 //!
 //! With `keep_frameshifts`, step 1 is [`gather_whole_codons`], step 3 skips gaps
-//! that are not whole codons, and step 4 is left out.  Nearly all frameshifts in
-//! reads are sequencing errors: merging an inserted with a deleted base shifts
-//! the codons in between, which then look like mutations.
+//! that are not whole codons ([`find_kept_codons`]), and step 4 is left out.
+//! Nearly all frameshifts in reads are sequencing errors: merging an inserted
+//! with a deleted base shifts the codons in between, which then look like
+//! mutations.
 
 use crate::scoring::{self, is_gap, BASE_CODE, CODE_GAP, CODE_OTHER};
 
@@ -68,6 +69,8 @@ enum GapType {
     None,
     Ref,
     Seq,
+    /// Gaps that `keep_frameshifts` leaves in place.
+    Kept,
 }
 
 /// Column range covering reference positions `start..=end` and adjacent gaps.
@@ -350,6 +353,46 @@ fn push_codon_starts(starts: &mut Vec<usize>, refnas: &[Na], from: usize, to: us
     starts.extend(bases.step_by(3));
 }
 
+/// Codons whose gaps stay in place: those with a gap that is not whole codons,
+/// and those of a whole-codon gap that shares a codon with such a gap.
+fn find_kept_codons(refnas: &[Na], seqnas: &[Na], starts: &[usize]) -> Vec<bool> {
+    let n_codons = starts.len() - 1;
+    let mut kept = vec![false; n_codons];
+    let mut whole = Vec::new();
+    let codon_of = |column: usize| starts.partition_point(|&start| start <= column).checked_sub(1);
+    for nas in [refnas, seqnas] {
+        let mut end = 0;
+        for run in nas.chunk_by(|a, b| a.is_gap() == b.is_gap()) {
+            let start = end;
+            end += run.len();
+            if !run[0].is_gap() {
+                continue;
+            }
+            let Some(last) = codon_of(end - 1) else { continue };
+            let codons = codon_of(start).unwrap_or(0)..(last + 1).min(n_codons);
+            if run.len() % 3 == 0 {
+                whole.push(codons);
+            } else {
+                kept[codons].fill(true);
+            }
+        }
+    }
+    // a gap can touch the next one through a codon
+    let mut is_changed = true;
+    while is_changed {
+        is_changed = false;
+        whole.retain(|codons| {
+            let touches = kept[codons.clone()].contains(&true);
+            if touches {
+                kept[codons.clone()].fill(true);
+                is_changed = true;
+            }
+            !touches
+        });
+    }
+    kept
+}
+
 fn adjust_gap_placement(
     refnas: &mut Vec<Na>,
     seqnas: &mut Vec<Na>,
@@ -367,11 +410,19 @@ fn adjust_gap_placement(
     let trim_start = (0..n_codons).find(|&i| !is_deleted(i)).unwrap_or(n_codons);
     let trim_end = (0..n_codons).rfind(|&i| !is_deleted(i)).map_or(0, |i| i + 1);
 
+    let keeps_gaps = if params.keep_frameshifts {
+        find_kept_codons(refnas, seqnas, &starts)
+    } else {
+        Vec::new()
+    };
+
     // runs of consecutive codons with the same gap type
     let mut groups: Vec<(GapType, usize, usize)> = Vec::new();
     for i in trim_start..trim_end {
         let columns = starts[i]..starts[i + 1];
-        let gap_type = if any_gap(&refnas[columns.clone()]) {
+        let gap_type = if keeps_gaps.get(i) == Some(&true) {
+            GapType::Kept
+        } else if any_gap(&refnas[columns.clone()]) {
             GapType::Ref
         } else if any_gap(&seqnas[columns]) {
             GapType::Seq
@@ -386,17 +437,8 @@ fn adjust_gap_placement(
 
     let mut scratch = Scratch::default();
     for (gap_type, group_start, group_end) in groups {
-        if gap_type == GapType::None {
+        if matches!(gap_type, GapType::None | GapType::Kept) {
             continue;
-        }
-        if params.keep_frameshifts {
-            let columns = starts[group_start]..starts[group_end];
-            let has_frameshift = |nas: &[Na]| {
-                nas.chunk_by(|a, b| a.is_gap() == b.is_gap()).any(|run| run[0].is_gap() && run.len() % 3 != 0)
-            };
-            if has_frameshift(&refnas[columns.clone()]) || has_frameshift(&seqnas[columns]) {
-                continue;
-            }
         }
         // extend over gap-free neighbors
         let has_gap = |i: usize| {

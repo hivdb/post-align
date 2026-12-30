@@ -8,6 +8,12 @@
   They are compared with the insertion of the other reads, instead of looking
   like reads without it.
 
+### Changed
+
+- `save-sam --keep-frameshifts` moves a gap of whole codons to a codon boundary
+  even if the next codon has a sequencing error. Before, about 8% of the
+  Nanopore reads kept the deletion of N 31-33 in SARS-CoV-2 out of frame.
+
 ## 0.2.0
 
 First release on PyPI. Compared with 0.1.0, the version installed from GitHub
