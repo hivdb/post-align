@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.1
+
+### Added
+
+- `save-sam --compare-reads` aligns the reads of a sample consistently. It finds the
+  sequences that the sample contains around common insertions and deletions, and
+  aligns the reads to them. Reads that start or end next to an insertion no longer
+  look like reads without it. Reads with many errors stay as they are.
+
 ## 0.2.0
 
 First release on PyPI. Compared with 0.1.0, the version installed from GitHub

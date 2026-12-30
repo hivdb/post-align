@@ -38,7 +38,7 @@ options are handled by the same Rust code as complete sequences:
 samtools view -h sample.bam | \
   postalign -f SAM -i - -o - -r reference.fasta \
     codon-alignment --min-gap-distance=15 790 2085 \
-    save-sam --keep-frameshifts --threads 4 | \
+    save-sam --keep-frameshifts --compare-reads --threads 4 | \
   samtools sort -o sample.codonaligned.bam
 ```
 
@@ -49,11 +49,25 @@ samtools view -h sample.bam | \
   gaps stay where the aligner placed them.
   In Nanopore reads, still doubt deleted codons at low frequency: some of the
   aligner's 3-base deletions are errors.
+- Add `--compare-reads` to align the reads of a sample consistently. An aligner
+  sees one read at a time: the same insertion or deletion can be at different
+  codons in different reads, and close to the end of a read it is clipped or looks
+  like mismatches. With this option, post-align finds the sequences that the sample
+  contains (haplotypes) around insertions and deletions that at least 5% of the
+  reads have, and gives every read the alignment of the haplotype that it fits
+  best, plus its own errors. A frameshift that most reads have stays one, at the
+  same place in all of them; solve it from their consensus.
+  Reads that end there no longer cover the codons in which the haplotypes that they
+  fit differ.
+  Only alignments are corrected, not reads: a read that differs from the haplotype
+  in more than 15% of the bases stays as it is, and so do all reads if more than a
+  quarter of them do.
+  This needs all reads, which wait in a compressed temporary file (in `TMPDIR`).
 - `POS`, `CIGAR` and `NM` are updated. `MD`, `cs` and `cg` are dropped from
   changed reads, because they no longer apply.
 - `PNEXT` and `TLEN` are not updated; run `samtools fixmate` if you need them.
-- Reads without insertion or deletion, and spliced (`N`) or padded (`P`)
-  reads, are copied unchanged.
+- Spliced (`N`) and padded (`P`) reads are copied unchanged, and without
+  `--compare-reads` also reads without insertion or deletion.
 - `POS` can change, so sort the output again before indexing.
 - All alignments must be to the one reference sequence given with `-r`.
 

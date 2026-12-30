@@ -216,6 +216,7 @@ def codon_align_sam(
     steps: Sequence[tuple[int, int, dict[int, dict[tuple[int, int], int]], int, int]],
     threads: int,
     keep_frameshifts: bool,
+    compare_reads: bool,
 ) -> tuple[int, int, int]: ...
 def gene_reports_json(
     refnas: NAPositionList,
