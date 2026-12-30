@@ -1,4 +1,4 @@
-"""Reads that start or end next to an insertion, with ``save-sam --realign-ends``.
+"""Reads that start or end next to a common insertion, with ``save-sam --compare-reads``.
 
 The expected alignments are written by hand.
 """
@@ -10,7 +10,6 @@ import pytest
 
 from postalign.entry import cli
 from tests.regression import read_sets
-from tests.test_keep_frameshifts import assert_reads_kept
 
 LEFT = 'ATGGCACGTTTCAAGGATCCTGTTACACTGAGCGACAAAGTCTGGTACGGAATCCGTGCTCAA'  # codons 1 to 21
 RIGHT = 'TGTGATCATTTAGGGCCAATGAACTCTAAAGACTATGTTCGACTTCCCGAGTGGAGTACAGTC'
@@ -32,7 +31,7 @@ def realign(tmp_path: Path, reads: list[Read], *options: str, ref: str = REF) ->
     (tmp_path / 'in.sam').write_text(f'@SQ\tSN:ref\tLN:{len(ref)}\n' + '\n'.join(lines) + '\n', newline='\n')
     files = ['-i', str(tmp_path / 'in.sam'), '-o', str(tmp_path / 'out.sam'), '-r', str(tmp_path / 'ref.fa')]
     steps = ['codon-alignment', '--min-gap-distance=15', '1', str(len(ref))]
-    options = options or ('--realign-ends',)
+    options = options or ('--compare-reads',)
     cli(['-f', 'SAM', *files, *steps, 'save-sam', '--keep-frameshifts', *options], standalone_mode=False)
     header, *output = (tmp_path / 'out.sam').read_text().splitlines()
     assert header == f'@SQ\tSN:ref\tLN:{len(ref)}'
@@ -96,18 +95,30 @@ def test_other_bases_stay_clipped(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize('size', range(9))
-@pytest.mark.parametrize('beyond', [INS + RIGHT, RIGHT])
-def test_end_too_short_to_know(tmp_path: Path, size: int, beyond: str) -> None:
-    """With and without the insertion, the read does not count for the codon before it"""
+def test_end_with_insertion(tmp_path: Path, size: int) -> None:
+    """Without all of the insertion, the read does not count for the codon before it"""
     cigar = f'{POS}M{size}S' if size else f'{POS}M'
-    assert realign_one(tmp_path, (1, cigar, LEFT + beyond[:size])) == (1, f'{POS - 3}M{size + 3}S')
+    expected = f'{POS}M6I{size - 6}M' if size > 6 else f'{POS - 3}M{size + 3}S'
+    assert realign_one(tmp_path, (1, cigar, LEFT + (INS + RIGHT)[:size])) == (1, expected)
+
+
+@pytest.mark.parametrize('size', range(1, 9))
+def test_end_without_insertion(tmp_path: Path, size: int) -> None:
+    """The bases beyond the insertion have to show that it is missing"""
+    read = (1, f'{POS + size}M', LEFT + RIGHT[:size])
+    reads = [(1, WITH_CIGAR, WITH)] * 5 + [(1, '126M', REF)] * 5
+    too_short = f'{POS - 3}M{size + 3}S'
+    assert realign(tmp_path, [*reads, read])[-1] == (1, read[1] if size >= 2 else too_short)
+    # if all other reads have the insertion, a longer end does not fit them and stays as it is
+    assert realign_one(tmp_path, read) == (1, read[1] if size >= 3 else too_short)
 
 
 @pytest.mark.parametrize('size', range(3, 9))
-@pytest.mark.parametrize('beyond', [LEFT + INS, LEFT])
-def test_start_too_short_to_know(tmp_path: Path, size: int, beyond: str) -> None:
+def test_start_with_insertion(tmp_path: Path, size: int) -> None:
     cigar = f'{size - 3}S66M' if size > 3 else '66M'
-    assert realign_one(tmp_path, (POS - 2, cigar, beyond[-size:] + RIGHT)) == (POS + 1, f'{size}S63M')
+    n = size - 6  # bases before the insertion
+    expected = (POS + 1 - n, f'{n}M6I63M') if n > 0 else (POS + 1, f'{size}S63M')
+    assert realign_one(tmp_path, (POS - 2, cigar, (LEFT + INS)[-size:] + RIGHT)) == expected
 
 
 @pytest.mark.parametrize(
@@ -119,8 +130,6 @@ def test_start_too_short_to_know(tmp_path: Path, size: int, beyond: str) -> None
         # mutations next to the insertion
         (1, '126M', LEFT + 'CCA' + RIGHT[3:]),
         (1, '126M', LEFT[:-3] + 'AGT' + RIGHT),
-        # a clipped adapter
-        (1, f'{POS}M12S', LEFT + 'CTGTCTCTTATA'),
         # other gaps
         (1, f'{POS}M3D60M', LEFT + RIGHT[3:]),
         (1, f'{POS + 2}M1D30M', REF[: POS + 2] + REF[POS + 3 : POS + 33]),
@@ -136,6 +145,12 @@ def test_start_too_short_to_know(tmp_path: Path, size: int, beyond: str) -> None
 )
 def test_unchanged_reads(tmp_path: Path, read: Read) -> None:
     assert realign_one(tmp_path, read) == read[:2]
+
+
+def test_adapter(tmp_path: Path) -> None:
+    """Without bases beyond it, nobody knows if the insertion is missing"""
+    read = (1, f'{POS}M12S', LEFT + 'CTGTCTCTTATA')
+    assert realign_one(tmp_path, read) == (1, f'{POS - 3}M15S')
 
 
 def test_unmapped_reads_and_short_lines(tmp_path: Path) -> None:
@@ -156,7 +171,7 @@ def test_only_common_insertions(tmp_path: Path) -> None:
 
 def test_insertions_that_are_not_codons(tmp_path: Path) -> None:
     clipped = (1, f'{POS}M15S', LEFT + 'CCAA' + RIGHT[:11])
-    assert realign(tmp_path, [(1, f'{POS}M4I63M', LEFT + 'CCAA' + RIGHT)] * 9 + [clipped])[-1] == clipped[:2]
+    assert realign(tmp_path, [(1, f'{POS}M4I63M', LEFT + 'CCAA' + RIGHT)] * 9 + [clipped])[-1] == (1, f'{POS}M4I11M')
 
 
 def test_most_similar_insertion(tmp_path: Path) -> None:
@@ -193,10 +208,19 @@ def test_next_deletion(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize('platform', read_sets.PLATFORMS)
 def test_platform_reads(platform: str) -> None:
-    """The bases of all reads stay the same, whatever the number of threads"""
-    lines = read_sets.align(platform, '1', '--realign-ends')
-    assert_reads_kept(read_sets.load(platform).splitlines(), lines)
-    assert read_sets.align(platform, '3', '--realign-ends') == lines
+    """The reads keep their bases, and do not get many more frameshifts, whatever the number of threads"""
+    lines = read_sets.align(platform, '1', '--compare-reads')
+    assert read_sets.align(platform, '3', '--compare-reads') == lines
     normal = read_sets.align(platform)
-    assert len(lines) == len(normal)
-    assert normal != lines
+    frameshifts = [0, 0]
+    for old_line, new_line in zip(normal, lines, strict=True):
+        if old_line.startswith('@'):
+            assert old_line == new_line
+            continue
+        old, new = old_line.split('\t'), new_line.split('\t')
+        assert [*old[:3], *old[9:11]] == [*new[:3], *new[9:11]]
+        assert sum(int(n) for n in re.findall(r'(\d+)[MIS=X]', new[5])) == len(new[9])
+        for i, cigar in enumerate((old[5], new[5])):
+            frameshifts[i] += sum(int(n) % 3 != 0 for n in re.findall(r'(\d+)[ID]', cigar))
+    assert lines != normal
+    assert frameshifts[1] < frameshifts[0] * 1.05

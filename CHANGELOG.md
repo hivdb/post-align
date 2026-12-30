@@ -4,16 +4,10 @@
 
 ### Added
 
-- `save-sam --realign-ends`, for reads that start or end next to an insertion.
-  They are compared with the insertion of the other reads, instead of looking
-  like reads without it. Gaps are also compared with those that at least half of
-  the reads share, so that sequencing errors next to them do less harm.
-
-### Changed
-
-- `save-sam --keep-frameshifts` moves a gap of whole codons to a codon boundary
-  even if the next codon has a sequencing error. Before, about 8% of the
-  Nanopore reads kept the deletion of N 31-33 in SARS-CoV-2 out of frame.
+- `save-sam --compare-reads` aligns the reads of a sample consistently. It finds the
+  sequences that the sample contains around common insertions and deletions, and
+  aligns the reads to them. Reads that start or end next to an insertion no longer
+  look like reads without it. Reads with many errors stay as they are.
 
 ## 0.2.0
 

@@ -104,20 +104,6 @@ CASES = [
         ('ATGAAAGACAGT---ACTAAATGGAGAAAACTAGTAGAT', 'ATGAAAGACAGTTCTACTAAATGGA-AAAACTAGTAGAT'),
     ),
     (
-        # AGT is deleted, and the codon after it lacks its first base
-        'deleted_codon_next_to_error',
-        (REF, 'ATGAAAGA---C-CTAAATGGAGAAAACTAGTAGAT'),
-        None,
-        (REF, 'ATGAAAGAC----CTAAATGGAGAAAACTAGTAGAT'),
-    ),
-    (
-        # both gaps are in the codon ACT: there is no room to move the first one
-        'deleted_codon_in_a_codon_with_error',
-        (REF, 'ATGAAAGACA---C-AAATGGAGAAAACTAGTAGAT'),
-        None,
-        (REF, 'ATGAAAGACA---C-AAATGGAGAAAACTAGTAGAT'),
-    ),
-    (
         # Nanopore reads often miss bases of both runs of A: K102 is not deleted
         'homopolymer_errors',
         (RT_98, 'GCAGGGTT-AAAAAG--AAAATCAGTAACAGTACTG'),
@@ -207,7 +193,7 @@ def count_gaps(lines: list[str], run: str, op: str, ref_pos: int) -> int:
     return count
 
 
-@pytest.mark.parametrize(('run', 'expected'), [('DRR030242', 12), ('SRR8676686', 60)])
+@pytest.mark.parametrize(('run', 'expected'), [('DRR030242', 12), ('SRR8676686', 59)])
 def test_rt_69_insertions(run: str, expected: int) -> None:
     """The aligner places none of them right after RT 69"""
     assert count_gaps(read_sets.load('illumina').splitlines(), run, 'I', 2756) == 0

@@ -38,7 +38,7 @@ options are handled by the same Rust code as complete sequences:
 samtools view -h sample.bam | \
   postalign -f SAM -i - -o - -r reference.fasta \
     codon-alignment --min-gap-distance=15 790 2085 \
-    save-sam --keep-frameshifts --realign-ends --threads 4 | \
+    save-sam --keep-frameshifts --compare-reads --threads 4 | \
   samtools sort -o sample.codonaligned.bam
 ```
 
@@ -49,25 +49,25 @@ samtools view -h sample.bam | \
   gaps stay where the aligner placed them.
   In Nanopore reads, still doubt deleted codons at low frequency: some of the
   aligner's 3-base deletions are errors.
-- Add `--realign-ends` to count insertions correctly. An aligner cannot place an
-  insertion close to the end of a read, so it clips the inserted bases or aligns
-  them as mismatches, and the read looks like one without the insertion. With
-  this option, reads that start or end next to an insertion of whole codons are
-  compared with it, if at least 5% of the reads there have it. Reads that are too
-  short to show the insertion no longer cover the codon before it.
-  It also compares gaps with those that at least half of the reads share. A
-  deletion that is up to two bases longer or shorter than a shared one, because
-  of a sequencing error, moves next to it. Whole-codon gaps close to a shared
-  frameshift stay in place, so that the reads still agree there; solve such a
-  frameshift from their consensus. A deletion inside a run of six or more
-  identical bases also stays in place if less than a third of the reads have it: it
-  is probably a sequencing error.
-  This needs all reads, which wait in compressed temporary files (in `TMPDIR`).
+- Add `--compare-reads` to align the reads of a sample consistently. An aligner
+  sees one read at a time: the same insertion or deletion can be at different
+  codons in different reads, and close to the end of a read it is clipped or looks
+  like mismatches. With this option, post-align finds the sequences that the sample
+  contains (haplotypes) around insertions and deletions that at least 5% of the
+  reads have, and gives every read the alignment of the haplotype that it fits
+  best, plus its own errors. A frameshift that most reads have stays one, at the
+  same place in all of them; solve it from their consensus.
+  Reads that end there no longer cover the codons in which the haplotypes that they
+  fit differ.
+  Only alignments are corrected, not reads: a read that differs from the haplotype
+  in more than 15% of the bases stays as it is, and so do all reads if more than a
+  quarter of them do.
+  This needs all reads, which wait in a compressed temporary file (in `TMPDIR`).
 - `POS`, `CIGAR` and `NM` are updated. `MD`, `cs` and `cg` are dropped from
   changed reads, because they no longer apply.
 - `PNEXT` and `TLEN` are not updated; run `samtools fixmate` if you need them.
 - Spliced (`N`) and padded (`P`) reads are copied unchanged, and without
-  `--realign-ends` also reads without insertion or deletion.
+  `--compare-reads` also reads without insertion or deletion.
 - `POS` can change, so sort the output again before indexing.
 - All alignments must be to the one reference sequence given with `-r`.
 

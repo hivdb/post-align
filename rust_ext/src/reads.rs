@@ -3,20 +3,19 @@
 //! A read is expanded from its CIGAR to alignment columns, passed through the
 //! same [`core::codon_align`] steps as a complete sequence, and written back
 //! with a new CIGAR. Reads without an insertion or deletion are copied as is.
-//! Optionally, the reads are compared with each other, see [`align_sam_and_ends`].
+//! Optionally, the reads are compared with each other, see [`align_sam_together`].
 
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, Read, Seek, Write};
-use std::sync::Arc;
 
 use lz4_flex::frame::{FrameDecoder, FrameEncoder};
 use memchr::memchr_iter;
 use rayon::prelude::*;
 
 use crate::core::{self, Na, Params};
-use crate::ends::{Counts, Realigner, TemplateCounts};
+use crate::gaps::{in_read, in_ref, push_op, size, Cigar, Gap, GapCounts};
+use crate::haplotypes::{regions, Aligner, Groups};
 use crate::scoring::{is_gap, GAP};
-use crate::shared::{move_deletions, CommonGaps, Deletions, Gap, GapCounts};
 
 const CHUNK_BYTES: usize = 32 << 20;
 
@@ -26,11 +25,17 @@ pub struct Stats {
     /// Reads with an insertion or deletion.
     pub gapped: usize,
     /// Reads written with a different alignment. Counted twice if both the
-    /// codon alignment and the realignment of the ends change it.
+    /// codon alignment and the comparison with other reads change it.
     pub changed: usize,
 }
 
-type Cigar = Vec<(usize, u8)>;
+impl Stats {
+    fn add(&mut self, part: Stats) {
+        self.reads += part.reads;
+        self.gapped += part.gapped;
+        self.changed += part.changed;
+    }
+}
 
 fn parse_cigar(text: &[u8]) -> Option<Cigar> {
     let mut ops = Cigar::new();
@@ -49,14 +54,6 @@ fn parse_cigar(text: &[u8]) -> Option<Cigar> {
         }
     }
     (!has_len && !ops.is_empty()).then_some(ops)
-}
-
-fn push_op(ops: &mut Cigar, len: usize, op: u8) {
-    match ops.last_mut() {
-        _ if len == 0 => {}
-        Some((last_len, last_op)) if *last_op == op => *last_len += len,
-        _ => ops.push((len, op)),
-    }
 }
 
 /// New position, CIGAR and edit distance of a read.
@@ -224,12 +221,16 @@ fn write_record(record: &Record, new: &ReadAlignment, out: &mut Vec<u8>) {
     out.push(b'\n');
 }
 
+fn copy_line(line: &[u8], out: &mut Vec<u8>) {
+    if !line.is_empty() {
+        out.extend_from_slice(line);
+        out.push(b'\n');
+    }
+}
+
 /// Rewrite one SAM line (without line end) into `out`.
 fn align_line(line: &[u8], refseq: &[u8], steps: &[Params], out: &mut Vec<u8>, stats: &mut Stats) {
-    if line.is_empty() {
-        return;
-    }
-    if line[0] != b'@' {
+    if line.first().is_some_and(|&b| b != b'@') {
         stats.reads += 1;
         let has_gap = |cigar: &[u8]| memchr::memchr2(b'I', b'D', cigar).is_some();
         if let Some(record) = parse_record(line, has_gap) {
@@ -240,32 +241,27 @@ fn align_line(line: &[u8], refseq: &[u8], steps: &[Params], out: &mut Vec<u8>, s
             }
         }
     }
-    out.extend_from_slice(line);
-    out.push(b'\n');
+    copy_line(line, out);
 }
 
-/// Read an alignment for [`ends`], with `M` for `=` and `X`. `None` if the
+/// Read an alignment for [`gaps`](crate::gaps), with `M` for `=` and `X`. `None` if the
 /// read uses operations without meaning here or does not fit the reference.
-fn parse_for_ends<'a>(line: &'a [u8], refseq: &[u8]) -> Option<Record<'a>> {
+fn parse_alignment<'a>(line: &'a [u8], refseq: &[u8]) -> Option<Record<'a>> {
     if line.first() == Some(&b'@') {
         return None;
     }
     let mut record = parse_record(line, |_| true)?;
     let mut cigar = Cigar::with_capacity(record.cigar.len());
-    let (mut ref_len, mut seq_len) = (0, 0);
     for &(len, op) in &record.cigar {
-        let op = if matches!(op, b'=' | b'X') { b'M' } else { op };
         match op {
-            b'M' => (ref_len, seq_len) = (ref_len + len, seq_len + len),
-            b'D' => ref_len += len,
-            b'I' | b'S' => seq_len += len,
-            b'H' => {}
+            b'=' | b'X' => push_op(&mut cigar, len, b'M'),
+            b'M' | b'I' | b'D' | b'S' | b'H' => push_op(&mut cigar, len, op),
             _ => return None,
         }
-        push_op(&mut cigar, len, op);
     }
+    let is_inside = record.pos > 0 && record.pos - 1 + size(&cigar, in_ref) <= refseq.len();
+    let fits = is_inside && size(&cigar, in_read) == record.fields[9].len();
     record.cigar = cigar;
-    let fits = record.pos > 0 && record.pos - 1 + ref_len <= refseq.len() && seq_len == record.fields[9].len();
     fits.then_some(record)
 }
 
@@ -345,111 +341,12 @@ pub fn align_sam(
             (out, stats)
         },
         |(text, part)| {
-            stats.reads += part.reads;
-            stats.gapped += part.gapped;
-            stats.changed += part.changed;
+            stats.add(part);
             output.write_all(&text)
         },
     )?;
     output.flush()?;
     Ok(stats)
-}
-
-/// Realign the reads of a codon-aligned SAM file next to common insertions and
-/// deletions, see [`ends`](crate::ends) and [`shared`](crate::shared). Reads the file up to three times. Returns the number of changed
-/// reads.
-pub fn realign_ends<R: BufRead>(
-    open: impl Fn() -> io::Result<R>,
-    mut output: impl Write,
-    refseq: &[u8],
-    steps: &[Params],
-) -> io::Result<usize> {
-    // without frameshifts, there are no deletions with an error
-    let is_deletion = |gap: Gap| gap.1 == b'D' && steps.iter().any(|step| step.keep_frameshifts);
-    let new_counts = || (Counts::new(refseq.len(), steps), GapCounts::new(refseq.len()));
-    let (mut counts, mut gap_counts) = new_counts();
-    for_each_piece(
-        open()?,
-        |lines, _| {
-            let mut part = new_counts();
-            for record in lines.filter_map(|line| parse_for_ends(line, refseq)) {
-                part.0.add(record.pos - 1, &record.cigar, record.fields[9]);
-                part.1.add(record.pos - 1, &record.cigar, is_deletion);
-            }
-            part
-        },
-        |part| {
-            counts.merge(part.0);
-            gap_counts.merge(part.1);
-            Ok(())
-        },
-    )?;
-    let insertions = counts.common_insertions();
-    let deletions = Deletions::new(gap_counts.common());
-    if insertions.is_empty() && deletions.shared.is_empty() {
-        io::copy(&mut open()?, &mut output)?;
-        output.flush()?;
-        return Ok(0);
-    }
-
-    let mut templates = TemplateCounts::new(&insertions);
-    let template_input: Box<dyn BufRead> = if insertions.is_empty() { Box::new(io::empty()) } else { Box::new(open()?) };
-    for_each_piece(
-        template_input,
-        |lines, _| {
-            let mut part = TemplateCounts::new(&insertions);
-            for record in lines.filter_map(|line| parse_for_ends(line, refseq)) {
-                part.add(record.pos - 1, &record.cigar, record.fields[9]);
-            }
-            part
-        },
-        |part| {
-            templates.merge(part);
-            Ok(())
-        },
-    )?;
-    let realigner = templates.realigner(refseq);
-
-    let mut changed = 0;
-    for_each_piece(
-        open()?,
-        |lines, size| {
-            let mut out = Vec::with_capacity(size + 1024);
-            let changed = lines.filter(|line| realign_line(line, refseq, &realigner, &deletions, &mut out)).count();
-            (out, changed)
-        },
-        |(text, part)| {
-            changed += part;
-            output.write_all(&text)
-        },
-    )?;
-    output.flush()?;
-    Ok(changed)
-}
-
-/// Write a line into `out`. Returns if the read changes.
-fn realign_line(
-    line: &[u8],
-    refseq: &[u8],
-    realigner: &Realigner,
-    deletions: &Deletions,
-    out: &mut Vec<u8>,
-) -> bool {
-    if let Some(record) = parse_for_ends(line, refseq) {
-        let (start, seq) = (record.pos - 1, record.fields[9]);
-        let moved = move_deletions(start, &record.cigar, seq, refseq, deletions);
-        let realigned = realigner.realign(start, moved.as_ref().unwrap_or(&record.cigar), seq);
-        if let Some((start, cigar)) = realigned.or(moved.map(|cigar| (start, cigar))) {
-            let edit_distance = edit_distance(refseq, start, &cigar, seq);
-            write_record(&record, &ReadAlignment { pos: start + 1, cigar, edit_distance }, out);
-            return true;
-        }
-    }
-    if !line.is_empty() {
-        out.extend_from_slice(line);
-        out.push(b'\n');
-    }
-    false
 }
 
 /// Compressed temporary file with a SAM stream.
@@ -472,46 +369,103 @@ impl Spool {
     }
 }
 
-/// Copy a SAM stream and find the gaps that many reads have.
-fn find_common_gaps(input: impl BufRead, mut output: impl Write, refseq: &[u8]) -> io::Result<CommonGaps> {
+/// Can a gap be one of the sample? It is in a range to align, and a gap of whole
+/// codons is between two codons.
+fn is_aligned(gap: &Gap, steps: &[Params]) -> bool {
+    steps.iter().any(|step| {
+        let offset = gap.0 as i64 + 1 - step.ref_start as i64;
+        offset >= 0 && gap.0 as i64 <= step.ref_end as i64 && (gap.2 % 3 > 0 || offset % 3 == 0)
+    })
+}
+
+/// Write a line into `out`, aligned to the haplotypes.
+fn align_to_haplotypes(line: &[u8], refseq: &[u8], aligner: &Aligner, out: &mut Vec<u8>, stats: &mut Stats) {
+    if let Some(record) = parse_alignment(line, refseq) {
+        let seq = record.fields[9];
+        if let Some((start, cigar)) = aligner.align(record.pos - 1, &record.cigar, seq) {
+            let edit_distance = edit_distance(refseq, start, &cigar, seq);
+            stats.changed += 1;
+            return write_record(&record, &ReadAlignment { pos: start + 1, cigar, edit_distance }, out);
+        }
+    }
+    copy_line(line, out);
+}
+
+/// Codon-align each read like [`align_sam`] and count the gaps of the result.
+fn align_and_count(
+    input: impl BufRead,
+    mut output: impl Write,
+    refseq: &[u8],
+    steps: &[Params],
+) -> io::Result<(GapCounts, Stats)> {
     let mut counts = GapCounts::new(refseq.len());
+    let mut stats = Stats::default();
     for_each_piece(
         input,
         |lines, size| {
-            let mut text = Vec::with_capacity(size + 1);
-            let mut part = GapCounts::new(refseq.len());
-            for line in lines {
-                if let Some(record) = parse_for_ends(line, refseq) {
-                    part.add(record.pos - 1, &record.cigar, |_| true);
-                }
-                text.extend_from_slice(line);
-                text.push(b'\n');
+            let mut out = Vec::with_capacity(size + 1024);
+            let mut stats = Stats::default();
+            lines.for_each(|line| align_line(line, refseq, steps, &mut out, &mut stats));
+            let mut counts = GapCounts::new(refseq.len());
+            for record in out.split(|&b| b == b'\n').filter_map(|line| parse_alignment(line, refseq)) {
+                counts.add(record.pos - 1, &record.cigar);
             }
-            (text, part)
+            (out, counts, stats)
         },
-        |(text, part)| {
+        |(text, part, part_stats)| {
             counts.merge(part);
+            stats.add(part_stats);
             output.write_all(&text)
         },
     )?;
-    Ok(counts.common())
+    Ok((counts, stats))
 }
 
-/// [`align_sam`], then [`realign_ends`]. The reads wait in compressed temporary
-/// files, because all of them are needed to find common gaps.
-pub fn align_sam_and_ends(
+/// Codon-align each read like [`align_sam`], then align the reads to the haplotypes
+/// that they have in common, see [`haplotypes`](crate::haplotypes). The reads wait in
+/// a compressed temporary file, because all of them are needed first.
+pub fn align_sam_together(
     input: impl BufRead,
-    output: impl Write,
+    mut output: impl Write,
     refseq: &[u8],
     steps: &[Params],
 ) -> io::Result<Stats> {
-    let (spool, common) = Spool::new(|file| find_common_gaps(input, file, refseq))?;
-    let common = Arc::new(common);
-    let with_common = |step: &Params| Params { common_gaps: Some(common.clone()), ..step.clone() };
-    let steps: Vec<Params> = steps.iter().map(with_common).collect();
-    let (aligned, mut stats) = Spool::new(|file| align_sam(spool.open()?, file, refseq, &steps))?;
-    drop(spool);
-    stats.changed += realign_ends(|| aligned.open(), output, refseq, &steps)?;
+    let (aligned, (counts, mut stats)) = Spool::new(|file| align_and_count(input, file, refseq, steps))?;
+    let mut common = counts.common();
+    common.retain(|gap, _| is_aligned(gap, steps));
+    let regions = regions(common, refseq.len());
+    let mut groups = Groups::new(&regions);
+    if !regions.is_empty() {
+        for_each_piece(
+            aligned.open()?,
+            |lines, _| {
+                let mut part = Groups::new(&regions);
+                for record in lines.filter_map(|line| parse_alignment(line, refseq)) {
+                    part.add(record.pos - 1, &record.cigar, record.fields[9]);
+                }
+                part
+            },
+            |part| {
+                groups.merge(part);
+                Ok(())
+            },
+        )?;
+    }
+    let aligner = groups.aligner(refseq);
+    for_each_piece(
+        aligned.open()?,
+        |lines, size| {
+            let mut out = Vec::with_capacity(size + 1024);
+            let mut stats = Stats::default();
+            lines.for_each(|line| align_to_haplotypes(line, refseq, &aligner, &mut out, &mut stats));
+            (out, stats)
+        },
+        |(text, part)| {
+            stats.add(part);
+            output.write_all(&text)
+        },
+    )?;
+    output.flush()?;
     Ok(stats)
 }
 
@@ -528,7 +482,6 @@ mod tests {
             ref_start: 1,
             ref_end,
             keep_frameshifts: false,
-            common_gaps: None,
         }
     }
 

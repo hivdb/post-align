@@ -1,12 +1,12 @@
 //! postalign_rs: Rust core of post-align, exposed to Python with PyO3.
 
 mod core;
-mod ends;
+mod gaps;
+mod haplotypes;
 mod position;
 mod reads;
 mod report;
 mod scoring;
-mod shared;
 
 use std::fs::File;
 use std::io::{BufReader, BufWriter};
@@ -48,7 +48,6 @@ fn make_params(
         ref_start,
         ref_end,
         keep_frameshifts: false,
-        common_gaps: None,
     })
 }
 
@@ -112,7 +111,7 @@ fn open_duplicate(py: Python<'_>, fd: i32) -> PyResult<File> {
 /// `steps` are `(min_gap_distance, window_size, gap_placement_score, ref_start,
 /// ref_end)` tuples, applied in order. Uses all cores if `threads` is 0.
 /// `keep_frameshifts` leaves gaps that are not whole codons in place.
-/// `realign_ends` compares each read with the others, see `ends.rs` and `shared.rs`.
+/// `compare_reads` aligns the reads to the haplotypes they have in common, see `haplotypes.rs`.
 /// Returns the numbers of reads, reads with gaps, and changed reads.
 #[pyfunction]
 #[allow(clippy::too_many_arguments)]
@@ -124,7 +123,7 @@ fn codon_align_sam(
     steps: Vec<(i64, i64, Bound<'_, PyDict>, i32, i32)>,
     threads: usize,
     keep_frameshifts: bool,
-    realign_ends: bool,
+    compare_reads: bool,
 ) -> PyResult<(usize, usize, usize)> {
     let steps = steps
         .iter()
@@ -140,8 +139,8 @@ fn codon_align_sam(
         .build()
         .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(e.to_string()))?;
     let stats = py.allow_threads(|| {
-        pool.install(|| match realign_ends {
-            true => reads::align_sam_and_ends(input, output, refseq, &steps),
+        pool.install(|| match compare_reads {
+            true => reads::align_sam_together(input, output, refseq, &steps),
             false => reads::align_sam(input, output, refseq, &steps),
         })
     })?;

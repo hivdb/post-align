@@ -22,7 +22,7 @@ class SamProcessor(Processor[Iterable[str]]):
 
     threads: int
     keep_frameshifts: bool
-    realign_ends: bool
+    compare_reads: bool
 
 
 @cli.command('save-sam')
@@ -42,16 +42,16 @@ class SamProcessor(Processor[Iterable[str]]):
     ),
 )
 @click.option(
-    '--realign-ends/--no-realign-ends',
+    '--compare-reads/--no-compare-reads',
     default=False,
     show_default=True,
     help=(
-        'Compare reads that start or end next to an insertion with it, if at least 5% of the reads have it. '
-        'Reads too short to show it no longer cover the codon before it. '
-        'Also compare gaps with those that half of the reads share. Needs temporary files'
+        'Align the reads around common insertions and deletions to the sequences that the sample contains, '
+        'so that the same gap is at the same codon in all reads. Reads with many errors stay as they are. '
+        'Needs a temporary file'
     ),
 )
-def save_sam(threads: int, keep_frameshifts: bool, realign_ends: bool) -> Processor[Iterable[str]]:
+def save_sam(threads: int, keep_frameshifts: bool, compare_reads: bool) -> Processor[Iterable[str]]:
     """Save codon-aligned short reads as a SAM file (requires -f SAM)"""
 
     @output_processor('save-sam')
@@ -61,7 +61,7 @@ def save_sam(threads: int, keep_frameshifts: bool, realign_ends: bool) -> Proces
     sam_processor = SamProcessor(processor.command_name, True, processor._processor)
     sam_processor.threads = threads
     sam_processor.keep_frameshifts = keep_frameshifts
-    sam_processor.realign_ends = realign_ends
+    sam_processor.compare_reads = compare_reads
     return sam_processor
 
 
@@ -93,7 +93,7 @@ def process_sam(
         steps,
         last_processor.threads,
         last_processor.keep_frameshifts,
-        last_processor.realign_ends,
+        last_processor.compare_reads,
     )
     if verbose:
         click.echo(f'{reads} reads, {gapped} with gaps, {changed} realigned', err=True)

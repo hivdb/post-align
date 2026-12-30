@@ -9,15 +9,11 @@
 //! 4. Move the remaining gaps of each sequence codon to the codon end.
 //!
 //! With `keep_frameshifts`, step 1 is [`gather_whole_codons`], step 3 skips gaps
-//! that are not whole codons ([`find_kept_codons`]), and step 4 is left out.
-//! Nearly all frameshifts in reads are sequencing errors: merging an inserted
-//! with a deleted base shifts the codons in between, which then look like
-//! mutations.
-
-use std::sync::Arc;
+//! that are not whole codons, and step 4 is left out.  Nearly all frameshifts in
+//! reads are sequencing errors: merging an inserted with a deleted base shifts
+//! the codons in between, which then look like mutations.
 
 use crate::scoring::{self, is_gap, BASE_CODE, CODE_GAP, CODE_OTHER};
-use crate::shared::{CommonGaps, COMMON, SHARED};
 
 /// One side of an alignment column.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -55,8 +51,6 @@ pub struct Params {
     pub ref_end: i32,
     /// For sequencing reads: leave gaps that are not whole codons where they are.
     pub keep_frameshifts: bool,
-    /// Gaps that many reads have, if known, see [`crate::shared`].
-    pub common_gaps: Option<Arc<CommonGaps>>,
 }
 
 /// Replacement for columns `start..end` of the input alignment.
@@ -74,8 +68,6 @@ enum GapType {
     None,
     Ref,
     Seq,
-    /// Gaps that `keep_frameshifts` leaves in place.
-    Kept,
 }
 
 /// Column range covering reference positions `start..=end` and adjacent gaps.
@@ -221,7 +213,7 @@ fn gather_whole_codons(refnas: &[Na], seqnas: &[Na], min_gap_distance: i64) -> V
             if j > i && lengths[0] % 3 == 0 && lengths[1] % 3 == 0 {
                 let group = &runs[i..=j];
                 let columns = runs[i].start..runs[j].end;
-                let is_slip = group.iter().any(|run| (run.end - run.start) % 3 != 0 && is_homopolymer_slip(refnas, seqnas, run));
+                let is_slip = group.iter().any(|run| is_homopolymer_slip(refnas, seqnas, run));
                 let is_good = is_split_gap(group)
                     || !is_slip && merges_well(&refnas[columns.clone()], &seqnas[columns], group);
                 if is_good && !creates_stop(refnas, seqnas, group) {
@@ -246,7 +238,8 @@ fn is_split_gap(runs: &[GapRun]) -> bool {
         && between <= 3
 }
 
-/// Whether a gap only changes the length of a long run of one base, the most common error of Nanopore reads.
+/// Whether a gap that is not whole codons only changes the length of a long run
+/// of one base, the most common error of Nanopore reads.
 fn is_homopolymer_slip(refnas: &[Na], seqnas: &[Na], run: &GapRun) -> bool {
     // shorter runs would also keep real deletions from being merged
     const MIN_LENGTH: usize = 6;
@@ -254,7 +247,7 @@ fn is_homopolymer_slip(refnas: &[Na], seqnas: &[Na], run: &GapRun) -> bool {
     let gap_len = run.end - run.start;
     let nas = if run.in_ref { seqnas } else { refnas };
     let base = nas[run.start].notation;
-    if nas[run.start..run.end].iter().any(|n| n.notation != base) {
+    if gap_len % 3 == 0 || nas[run.start..run.end].iter().any(|n| n.notation != base) {
         return false;
     }
     // other gaps do not interrupt the homopolymer
@@ -357,69 +350,6 @@ fn push_codon_starts(starts: &mut Vec<usize>, refnas: &[Na], from: usize, to: us
     starts.extend(bases.step_by(3));
 }
 
-/// Codons whose gaps stay in place: those with a gap that is not whole codons,
-/// and those of a whole-codon gap that shares a codon with such a gap.
-///
-/// If the gaps of the other reads are known, a whole-codon gap that most reads do
-/// not have also stays if it is close to a frameshift that most reads have, or if
-/// it is an error in the length of a homopolymer: it would look like a deleted
-/// codon.
-fn find_kept_codons(refnas: &[Na], seqnas: &[Na], starts: &[usize], params: &Params) -> Vec<bool> {
-    let n_codons = starts.len() - 1;
-    let mut kept = vec![false; n_codons];
-    let mut whole = Vec::new();
-    let mut shared = Vec::new();
-    let codon_of = |column: usize| starts.partition_point(|&start| start <= column).checked_sub(1);
-    for nas in [refnas, seqnas] {
-        let mut end = 0;
-        for run in nas.chunk_by(|a, b| a.is_gap() == b.is_gap()) {
-            let start = end;
-            end += run.len();
-            if !run[0].is_gap() {
-                continue;
-            }
-            let Some(last) = codon_of(end - 1) else { continue };
-            let codons = codon_of(start).unwrap_or(0)..(last + 1).min(n_codons);
-            let is_whole = run.len() % 3 == 0;
-            let in_ref = refnas[start].is_gap();
-            let percentage = params.common_gaps.as_ref().map(|gaps| {
-                let before = refnas[..start].iter().rfind(|n| !n.is_gap()).map_or(0, |n| n.pos as usize);
-                gaps.get(&(before, if in_ref { b'I' } else { b'D' }, run.len())).copied().unwrap_or(0)
-            });
-            let is_shared = percentage.is_some_and(|n| n >= SHARED);
-            let run = GapRun { in_ref, start, end, frame: 0 };
-            if !is_whole || percentage.is_some_and(|n| n < COMMON) && is_homopolymer_slip(refnas, seqnas, &run) {
-                kept[codons].fill(true);
-            } else {
-                whole.push((codons, start, end, is_shared));
-            }
-            if !is_whole && is_shared {
-                shared.push((start, end));
-            }
-        }
-    }
-    let distance = params.min_gap_distance.max(0) as usize;
-    for (codons, start, end, is_shared) in &whole {
-        if !is_shared && shared.iter().any(|&(s, e)| s <= end + distance && *start <= e + distance) {
-            kept[codons.clone()].fill(true);
-        }
-    }
-    // a gap can touch the next one through a codon
-    let mut is_changed = true;
-    while is_changed {
-        is_changed = false;
-        whole.retain(|(codons, ..)| {
-            let touches = kept[codons.clone()].contains(&true);
-            if touches {
-                kept[codons.clone()].fill(true);
-                is_changed = true;
-            }
-            !touches
-        });
-    }
-    kept
-}
-
 fn adjust_gap_placement(
     refnas: &mut Vec<Na>,
     seqnas: &mut Vec<Na>,
@@ -437,19 +367,11 @@ fn adjust_gap_placement(
     let trim_start = (0..n_codons).find(|&i| !is_deleted(i)).unwrap_or(n_codons);
     let trim_end = (0..n_codons).rfind(|&i| !is_deleted(i)).map_or(0, |i| i + 1);
 
-    let keeps_gaps = if params.keep_frameshifts {
-        find_kept_codons(refnas, seqnas, &starts, params)
-    } else {
-        Vec::new()
-    };
-
     // runs of consecutive codons with the same gap type
     let mut groups: Vec<(GapType, usize, usize)> = Vec::new();
     for i in trim_start..trim_end {
         let columns = starts[i]..starts[i + 1];
-        let gap_type = if keeps_gaps.get(i) == Some(&true) {
-            GapType::Kept
-        } else if any_gap(&refnas[columns.clone()]) {
+        let gap_type = if any_gap(&refnas[columns.clone()]) {
             GapType::Ref
         } else if any_gap(&seqnas[columns]) {
             GapType::Seq
@@ -464,8 +386,17 @@ fn adjust_gap_placement(
 
     let mut scratch = Scratch::default();
     for (gap_type, group_start, group_end) in groups {
-        if matches!(gap_type, GapType::None | GapType::Kept) {
+        if gap_type == GapType::None {
             continue;
+        }
+        if params.keep_frameshifts {
+            let columns = starts[group_start]..starts[group_end];
+            let has_frameshift = |nas: &[Na]| {
+                nas.chunk_by(|a, b| a.is_gap() == b.is_gap()).any(|run| run[0].is_gap() && run.len() % 3 != 0)
+            };
+            if has_frameshift(&refnas[columns.clone()]) || has_frameshift(&seqnas[columns]) {
+                continue;
+            }
         }
         // extend over gap-free neighbors
         let has_gap = |i: usize| {
