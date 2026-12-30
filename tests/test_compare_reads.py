@@ -208,9 +208,10 @@ def test_next_deletion(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize('platform', read_sets.PLATFORMS)
 def test_platform_reads(platform: str) -> None:
-    """The reads keep their bases, and do not get many more frameshifts, whatever the number of threads"""
+    """Same results as before. The reads keep their bases, and do not get many more frameshifts, whatever the number of threads"""
     lines = read_sets.align(platform, '1', '--compare-reads')
     assert read_sets.align(platform, '3', '--compare-reads') == lines
+    assert read_sets.summarize(lines) == read_sets.load_expected(platform, 'compared')
     normal = read_sets.align(platform)
     frameshifts = [0, 0]
     for old_line, new_line in zip(normal, lines, strict=True):
