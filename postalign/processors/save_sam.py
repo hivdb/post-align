@@ -22,6 +22,7 @@ class SamProcessor(Processor[Iterable[str]]):
 
     threads: int
     keep_frameshifts: bool
+    realign_ends: bool
 
 
 @cli.command('save-sam')
@@ -40,7 +41,16 @@ class SamProcessor(Processor[Iterable[str]]):
         'merging the insertion and deletion errors of a read creates false mutations'
     ),
 )
-def save_sam(threads: int, keep_frameshifts: bool) -> Processor[Iterable[str]]:
+@click.option(
+    '--realign-ends/--no-realign-ends',
+    default=False,
+    show_default=True,
+    help=(
+        'Compare reads that start or end next to an insertion with it, if at least 5% of the reads have it. '
+        'Reads too short to show it no longer cover the codon before it. Needs a temporary file'
+    ),
+)
+def save_sam(threads: int, keep_frameshifts: bool, realign_ends: bool) -> Processor[Iterable[str]]:
     """Save codon-aligned short reads as a SAM file (requires -f SAM)"""
 
     @output_processor('save-sam')
@@ -50,6 +60,7 @@ def save_sam(threads: int, keep_frameshifts: bool) -> Processor[Iterable[str]]:
     sam_processor = SamProcessor(processor.command_name, True, processor._processor)
     sam_processor.threads = threads
     sam_processor.keep_frameshifts = keep_frameshifts
+    sam_processor.realign_ends = realign_ends
     return sam_processor
 
 
@@ -81,6 +92,7 @@ def process_sam(
         steps,
         last_processor.threads,
         last_processor.keep_frameshifts,
+        last_processor.realign_ends,
     )
     if verbose:
         click.echo(f'{reads} reads, {gapped} with gaps, {changed} realigned', err=True)

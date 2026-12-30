@@ -36,13 +36,14 @@ def load_expected(platform: str) -> list[str]:
     return lzma.decompress(_expected_path(platform).read_bytes()).decode().splitlines()
 
 
-def align(platform: str, threads: str = '1') -> list[str]:
+def align(platform: str, threads: str = '1', *options: str) -> list[str]:
     """Return the lines of the new SAM file"""
     with tempfile.TemporaryDirectory() as tmp:
         (Path(tmp) / 'in.sam').write_text(load(platform))
         files = ['-i', f'{tmp}/in.sam', '-o', f'{tmp}/out.sam', '-r', str(common.DATA / 'hiv1.reference.fasta')]
         cli(
-            ['-f', 'SAM', *files, *STEPS, 'save-sam', '--keep-frameshifts', '--threads', threads], standalone_mode=False
+            ['-f', 'SAM', *files, *STEPS, 'save-sam', '--keep-frameshifts', '--threads', threads, *options],
+            standalone_mode=False,
         )
         return (Path(tmp) / 'out.sam').read_text().splitlines()
 

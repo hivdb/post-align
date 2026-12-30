@@ -38,7 +38,7 @@ options are handled by the same Rust code as complete sequences:
 samtools view -h sample.bam | \
   postalign -f SAM -i - -o - -r reference.fasta \
     codon-alignment --min-gap-distance=15 790 2085 \
-    save-sam --keep-frameshifts --threads 4 | \
+    save-sam --keep-frameshifts --realign-ends --threads 4 | \
   samtools sort -o sample.codonaligned.bam
 ```
 
@@ -49,11 +49,18 @@ samtools view -h sample.bam | \
   gaps stay where the aligner placed them.
   In Nanopore reads, still doubt deleted codons at low frequency: some of the
   aligner's 3-base deletions are errors.
+- Add `--realign-ends` to count insertions correctly. An aligner cannot place an
+  insertion close to the end of a read, so it clips the inserted bases or aligns
+  them as mismatches, and the read looks like one without the insertion. With
+  this option, reads that start or end next to an insertion of whole codons are
+  compared with it, if at least 5% of the reads there have it. Reads that are too
+  short to show the insertion no longer cover the codon before it. This needs
+  all reads, which wait in a compressed temporary file (in `TMPDIR`).
 - `POS`, `CIGAR` and `NM` are updated. `MD`, `cs` and `cg` are dropped from
   changed reads, because they no longer apply.
 - `PNEXT` and `TLEN` are not updated; run `samtools fixmate` if you need them.
-- Reads without insertion or deletion, and spliced (`N`) or padded (`P`)
-  reads, are copied unchanged.
+- Spliced (`N`) and padded (`P`) reads are copied unchanged, and without
+  `--realign-ends` also reads without insertion or deletion.
 - `POS` can change, so sort the output again before indexing.
 - All alignments must be to the one reference sequence given with `-r`.
 

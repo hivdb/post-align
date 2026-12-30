@@ -1,6 +1,7 @@
 //! postalign_rs: Rust core of post-align, exposed to Python with PyO3.
 
 mod core;
+mod ends;
 mod position;
 mod reads;
 mod report;
@@ -109,8 +110,10 @@ fn open_duplicate(py: Python<'_>, fd: i32) -> PyResult<File> {
 /// `steps` are `(min_gap_distance, window_size, gap_placement_score, ref_start,
 /// ref_end)` tuples, applied in order. Uses all cores if `threads` is 0.
 /// `keep_frameshifts` leaves gaps that are not whole codons in place.
+/// `realign_ends` realigns read ends next to common insertions, see `ends.rs`.
 /// Returns the numbers of reads, reads with gaps, and changed reads.
 #[pyfunction]
+#[allow(clippy::too_many_arguments)]
 fn codon_align_sam(
     py: Python<'_>,
     input_fd: i32,
@@ -119,6 +122,7 @@ fn codon_align_sam(
     steps: Vec<(i64, i64, Bound<'_, PyDict>, i32, i32)>,
     threads: usize,
     keep_frameshifts: bool,
+    realign_ends: bool,
 ) -> PyResult<(usize, usize, usize)> {
     let steps = steps
         .iter()
@@ -133,7 +137,12 @@ fn codon_align_sam(
         .num_threads(threads)
         .build()
         .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(e.to_string()))?;
-    let stats = py.allow_threads(|| pool.install(|| reads::align_sam(input, output, refseq, &steps)))?;
+    let stats = py.allow_threads(|| {
+        pool.install(|| match realign_ends {
+            true => reads::align_sam_and_ends(input, output, refseq, &steps),
+            false => reads::align_sam(input, output, refseq, &steps),
+        })
+    })?;
     Ok((stats.reads, stats.gapped, stats.changed))
 }
 
