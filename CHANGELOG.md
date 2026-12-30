@@ -6,7 +6,8 @@
 
 - `save-sam --realign-ends`, for reads that start or end next to an insertion.
   They are compared with the insertion of the other reads, instead of looking
-  like reads without it.
+  like reads without it. Gaps are also compared with those that at least half of
+  the reads share, so that sequencing errors next to them do less harm.
 
 ### Changed
 

@@ -30,11 +30,11 @@ const MAX_TEMPLATES: usize = 3;
 /// Score that a gap beyond the insertion must gain.
 const MIN_TEMPLATE_GAIN: i32 = 6;
 
-fn in_read(op: u8) -> bool {
+pub fn in_read(op: u8) -> bool {
     matches!(op, b'M' | b'I' | b'S')
 }
 
-fn in_ref(op: u8) -> bool {
+pub fn in_ref(op: u8) -> bool {
     matches!(op, b'M' | b'D')
 }
 
@@ -42,7 +42,7 @@ fn is_clip(op: u8) -> bool {
     matches!(op, b'S' | b'H')
 }
 
-fn size(cigar: &[(usize, u8)], counted: fn(u8) -> bool) -> usize {
+pub fn size(cigar: &[(usize, u8)], counted: fn(u8) -> bool) -> usize {
     cigar.iter().filter(|op| counted(op.1)).map(|op| op.0).sum()
 }
 

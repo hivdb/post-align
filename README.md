@@ -54,8 +54,15 @@ samtools view -h sample.bam | \
   them as mismatches, and the read looks like one without the insertion. With
   this option, reads that start or end next to an insertion of whole codons are
   compared with it, if at least 5% of the reads there have it. Reads that are too
-  short to show the insertion no longer cover the codon before it. This needs
-  all reads, which wait in a compressed temporary file (in `TMPDIR`).
+  short to show the insertion no longer cover the codon before it.
+  It also compares gaps with those that at least half of the reads share. A
+  deletion that is up to two bases longer or shorter than a shared one, because
+  of a sequencing error, moves next to it. Whole-codon gaps close to a shared
+  frameshift stay in place, so that the reads still agree there; solve such a
+  frameshift from their consensus. A deletion inside a run of six or more
+  identical bases that fewer reads have is taken for a sequencing error and
+  stays in place too.
+  This needs all reads, which wait in compressed temporary files (in `TMPDIR`).
 - `POS`, `CIGAR` and `NM` are updated. `MD`, `cs` and `cg` are dropped from
   changed reads, because they no longer apply.
 - `PNEXT` and `TLEN` are not updated; run `samtools fixmate` if you need them.

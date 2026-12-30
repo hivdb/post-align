@@ -23,19 +23,19 @@ WITH_CIGAR = f'{POS}M6I{len(RIGHT)}M'
 Read = tuple[int, str, str]  # POS, CIGAR and bases
 
 
-def realign(tmp_path: Path, reads: list[Read], *options: str) -> list[tuple[int, str]]:
+def realign(tmp_path: Path, reads: list[Read], *options: str, ref: str = REF) -> list[tuple[int, str]]:
     """Return the new POS and CIGAR of the reads"""
-    (tmp_path / 'ref.fa').write_text(f'>ref\n{REF}\n')
+    (tmp_path / 'ref.fa').write_text(f'>ref\n{ref}\n')
     lines = [
         f'{i}\t0\tref\t{pos}\t60\t{cigar}\t*\t0\t0\t{seq}\t*\tNM:i:99' for i, (pos, cigar, seq) in enumerate(reads)
     ]
-    (tmp_path / 'in.sam').write_text('@SQ\tSN:ref\tLN:126\n' + '\n'.join(lines) + '\n', newline='\n')
+    (tmp_path / 'in.sam').write_text(f'@SQ\tSN:ref\tLN:{len(ref)}\n' + '\n'.join(lines) + '\n', newline='\n')
     files = ['-i', str(tmp_path / 'in.sam'), '-o', str(tmp_path / 'out.sam'), '-r', str(tmp_path / 'ref.fa')]
-    steps = ['codon-alignment', '--min-gap-distance=15', '1', str(len(REF))]
+    steps = ['codon-alignment', '--min-gap-distance=15', '1', str(len(ref))]
     options = options or ('--realign-ends',)
     cli(['-f', 'SAM', *files, *steps, 'save-sam', '--keep-frameshifts', *options], standalone_mode=False)
     header, *output = (tmp_path / 'out.sam').read_text().splitlines()
-    assert header == '@SQ\tSN:ref\tLN:126'
+    assert header == f'@SQ\tSN:ref\tLN:{len(ref)}'
     assert [line.split('\t')[0] for line in output] == [str(i) for i in range(len(reads))]
     assert [line.split('\t')[9] for line in output] == [seq for _, _, seq in reads]
     results = []
@@ -43,17 +43,17 @@ def realign(tmp_path: Path, reads: list[Read], *options: str) -> list[tuple[int,
         fields = line.split('\t')
         new = int(fields[3]), fields[5]
         if new != (pos, cigar):
-            assert fields[11] == f'NM:i:{edit_distance(*new, seq)}'
+            assert fields[11] == f'NM:i:{edit_distance(*new, seq, ref)}'
         results.append(new)
     return results
 
 
-def edit_distance(pos: int, cigar: str, seq: str) -> int:
+def edit_distance(pos: int, cigar: str, seq: str, ref: str) -> int:
     ref_idx, seq_idx, distance = pos - 1, 0, 0
     for size, op in re.findall(r'(\d+)(\D)', cigar):
         n = int(size)
         if op == 'M':
-            distance += sum(a != b for a, b in zip(REF[ref_idx:][:n], seq[seq_idx:][:n], strict=True))
+            distance += sum(a != b for a, b in zip(ref[ref_idx:][:n], seq[seq_idx:][:n], strict=True))
         distance += n * (op in 'ID')
         ref_idx += n * (op in 'MD')
         seq_idx += n * (op in 'MIS')
@@ -199,5 +199,4 @@ def test_platform_reads(platform: str) -> None:
     assert read_sets.align(platform, '3', '--realign-ends') == lines
     normal = read_sets.align(platform)
     assert len(lines) == len(normal)
-    changed = [(a, b) for a, b in zip(normal, lines, strict=True) if a != b]
-    assert bool(changed) == (platform != 'pacbio')
+    assert normal != lines

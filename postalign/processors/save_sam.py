@@ -47,7 +47,8 @@ class SamProcessor(Processor[Iterable[str]]):
     show_default=True,
     help=(
         'Compare reads that start or end next to an insertion with it, if at least 5% of the reads have it. '
-        'Reads too short to show it no longer cover the codon before it. Needs a temporary file'
+        'Reads too short to show it no longer cover the codon before it. '
+        'Also compare gaps with those that half of the reads share. Needs temporary files'
     ),
 )
 def save_sam(threads: int, keep_frameshifts: bool, realign_ends: bool) -> Processor[Iterable[str]]:

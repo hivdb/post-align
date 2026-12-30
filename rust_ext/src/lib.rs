@@ -6,6 +6,7 @@ mod position;
 mod reads;
 mod report;
 mod scoring;
+mod shared;
 
 use std::fs::File;
 use std::io::{BufReader, BufWriter};
@@ -47,6 +48,7 @@ fn make_params(
         ref_start,
         ref_end,
         keep_frameshifts: false,
+        shared_gaps: None,
     })
 }
 
@@ -110,7 +112,7 @@ fn open_duplicate(py: Python<'_>, fd: i32) -> PyResult<File> {
 /// `steps` are `(min_gap_distance, window_size, gap_placement_score, ref_start,
 /// ref_end)` tuples, applied in order. Uses all cores if `threads` is 0.
 /// `keep_frameshifts` leaves gaps that are not whole codons in place.
-/// `realign_ends` realigns read ends next to common insertions, see `ends.rs`.
+/// `realign_ends` compares each read with the others, see `ends.rs` and `shared.rs`.
 /// Returns the numbers of reads, reads with gaps, and changed reads.
 #[pyfunction]
 #[allow(clippy::too_many_arguments)]

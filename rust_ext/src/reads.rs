@@ -3,16 +3,20 @@
 //! A read is expanded from its CIGAR to alignment columns, passed through the
 //! same [`core::codon_align`] steps as a complete sequence, and written back
 //! with a new CIGAR. Reads without an insertion or deletion are copied as is.
-//! Optionally, [`ends`] realigns read ends next to common insertions.
+//! Optionally, the reads are compared with each other, see [`align_sam_and_ends`].
 
+use std::fs::File;
 use std::io::{self, BufRead, BufReader, Read, Seek, Write};
+use std::sync::Arc;
 
+use lz4_flex::frame::{FrameDecoder, FrameEncoder};
 use memchr::memchr_iter;
 use rayon::prelude::*;
 
 use crate::core::{self, Na, Params};
 use crate::ends::{Counts, Realigner, TemplateCounts};
 use crate::scoring::{is_gap, GAP};
+use crate::shared::{move_deletions, shared_deletions, Gap, GapCounts, SharedGaps};
 
 const CHUNK_BYTES: usize = 32 << 20;
 
@@ -351,8 +355,8 @@ pub fn align_sam(
     Ok(stats)
 }
 
-/// Realign the ends of the reads of a codon-aligned SAM file next to common
-/// insertions. Reads the file up to three times. Returns the number of changed
+/// Realign the reads of a codon-aligned SAM file next to common insertions and
+/// deletions, see [`ends`](crate::ends) and [`shared`](crate::shared). Reads the file up to three times. Returns the number of changed
 /// reads.
 pub fn realign_ends<R: BufRead>(
     open: impl Fn() -> io::Result<R>,
@@ -360,31 +364,38 @@ pub fn realign_ends<R: BufRead>(
     refseq: &[u8],
     steps: &[Params],
 ) -> io::Result<usize> {
-    let mut counts = Counts::new(refseq.len(), steps);
+    // without frameshifts, there are no deletions with an error
+    let is_deletion = |gap: Gap| gap.1 == b'D' && gap.2 % 3 == 0 && steps.iter().any(|step| step.keep_frameshifts);
+    let new_counts = || (Counts::new(refseq.len(), steps), GapCounts::new(refseq.len()));
+    let (mut counts, mut gap_counts) = new_counts();
     for_each_piece(
         open()?,
         |lines, _| {
-            let mut part = Counts::new(refseq.len(), steps);
+            let mut part = new_counts();
             for record in lines.filter_map(|line| parse_for_ends(line, refseq)) {
-                part.add(record.pos - 1, &record.cigar, record.fields[9]);
+                part.0.add(record.pos - 1, &record.cigar, record.fields[9]);
+                part.1.add(record.pos - 1, &record.cigar, is_deletion);
             }
             part
         },
         |part| {
-            counts.merge(part);
+            counts.merge(part.0);
+            gap_counts.merge(part.1);
             Ok(())
         },
     )?;
     let insertions = counts.common_insertions();
-    if insertions.is_empty() {
+    let deletions = shared_deletions(&gap_counts.shared());
+    if insertions.is_empty() && deletions.is_empty() {
         io::copy(&mut open()?, &mut output)?;
         output.flush()?;
         return Ok(0);
     }
 
     let mut templates = TemplateCounts::new(&insertions);
+    let template_input: Box<dyn BufRead> = if insertions.is_empty() { Box::new(io::empty()) } else { Box::new(open()?) };
     for_each_piece(
-        open()?,
+        template_input,
         |lines, _| {
             let mut part = TemplateCounts::new(&insertions);
             for record in lines.filter_map(|line| parse_for_ends(line, refseq)) {
@@ -404,7 +415,7 @@ pub fn realign_ends<R: BufRead>(
         open()?,
         |lines, size| {
             let mut out = Vec::with_capacity(size + 1024);
-            let changed = lines.filter(|line| realign_ends_of_line(line, refseq, &realigner, &mut out)).count();
+            let changed = lines.filter(|line| realign_line(line, refseq, &realigner, &deletions, &mut out)).count();
             (out, changed)
         },
         |(text, part)| {
@@ -417,10 +428,18 @@ pub fn realign_ends<R: BufRead>(
 }
 
 /// Write a line into `out`. Returns if the read changes.
-fn realign_ends_of_line(line: &[u8], refseq: &[u8], realigner: &Realigner, out: &mut Vec<u8>) -> bool {
+fn realign_line(
+    line: &[u8],
+    refseq: &[u8],
+    realigner: &Realigner,
+    deletions: &[(usize, usize)],
+    out: &mut Vec<u8>,
+) -> bool {
     if let Some(record) = parse_for_ends(line, refseq) {
-        let seq = record.fields[9];
-        if let Some((start, cigar)) = realigner.realign(record.pos - 1, &record.cigar, seq) {
+        let (start, seq) = (record.pos - 1, record.fields[9]);
+        let moved = move_deletions(start, &record.cigar, seq, refseq, deletions);
+        let realigned = realigner.realign(start, moved.as_ref().unwrap_or(&record.cigar), seq);
+        if let Some((start, cigar)) = realigned.or(moved.map(|cigar| (start, cigar))) {
             let edit_distance = edit_distance(refseq, start, &cigar, seq);
             write_record(&record, &ReadAlignment { pos: start + 1, cigar, edit_distance }, out);
             return true;
@@ -433,23 +452,66 @@ fn realign_ends_of_line(line: &[u8], refseq: &[u8], realigner: &Realigner, out: 
     false
 }
 
-/// [`align_sam`], then [`realign_ends`]. The reads wait in a compressed
-/// temporary file, because all of them are needed to find common insertions.
+/// Compressed temporary file with a SAM stream.
+struct Spool(File);
+
+impl Spool {
+    /// Create the file from what `write` writes.
+    fn new<T>(write: impl FnOnce(&mut FrameEncoder<&File>) -> io::Result<T>) -> io::Result<(Self, T)> {
+        let file = tempfile::tempfile()?;
+        let mut encoder = FrameEncoder::new(&file);
+        let result = write(&mut encoder)?;
+        encoder.finish().map_err(io::Error::other)?;
+        Ok((Spool(file), result))
+    }
+
+    /// Read the file from the start. Only one reader can be in use.
+    fn open(&self) -> io::Result<impl BufRead + '_> {
+        (&self.0).rewind()?;
+        Ok(BufReader::new(FrameDecoder::new(BufReader::new(&self.0))))
+    }
+}
+
+/// Copy a SAM stream and find the gaps that most reads share.
+fn find_shared_gaps(input: impl BufRead, mut output: impl Write, refseq: &[u8]) -> io::Result<SharedGaps> {
+    let mut counts = GapCounts::new(refseq.len());
+    for_each_piece(
+        input,
+        |lines, size| {
+            let mut text = Vec::with_capacity(size + 1);
+            let mut part = GapCounts::new(refseq.len());
+            for line in lines {
+                if let Some(record) = parse_for_ends(line, refseq) {
+                    part.add(record.pos - 1, &record.cigar, |_| true);
+                }
+                text.extend_from_slice(line);
+                text.push(b'\n');
+            }
+            (text, part)
+        },
+        |(text, part)| {
+            counts.merge(part);
+            output.write_all(&text)
+        },
+    )?;
+    Ok(counts.shared())
+}
+
+/// [`align_sam`], then [`realign_ends`]. The reads wait in compressed temporary
+/// files, because all of them are needed to find common gaps.
 pub fn align_sam_and_ends(
     input: impl BufRead,
     output: impl Write,
     refseq: &[u8],
     steps: &[Params],
 ) -> io::Result<Stats> {
-    let file = tempfile::tempfile()?;
-    let mut encoder = lz4_flex::frame::FrameEncoder::new(&file);
-    let mut stats = align_sam(input, &mut encoder, refseq, steps)?;
-    encoder.finish().map_err(io::Error::other)?;
-    let open = || {
-        (&file).rewind()?;
-        Ok(BufReader::new(lz4_flex::frame::FrameDecoder::new(BufReader::new(&file))))
-    };
-    stats.changed += realign_ends(open, output, refseq, steps)?;
+    let (spool, shared) = Spool::new(|file| find_shared_gaps(input, file, refseq))?;
+    let shared = Arc::new(shared);
+    let with_shared = |step: &Params| Params { shared_gaps: Some(shared.clone()), ..step.clone() };
+    let steps: Vec<Params> = steps.iter().map(with_shared).collect();
+    let (aligned, mut stats) = Spool::new(|file| align_sam(spool.open()?, file, refseq, &steps))?;
+    drop(spool);
+    stats.changed += realign_ends(|| aligned.open(), output, refseq, &steps)?;
     Ok(stats)
 }
 
@@ -466,6 +528,7 @@ mod tests {
             ref_start: 1,
             ref_end,
             keep_frameshifts: false,
+            shared_gaps: None,
         }
     }
 
