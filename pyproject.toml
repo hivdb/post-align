@@ -45,10 +45,8 @@ postalign = "postalign.entry:cli"
 [dependency-groups]
 dev = [
     "hypothesis",
-    "matplotlib",
     "mypy",
     "pytest",
-    "pytest-benchmark",
     "pytest-cov",
     "ruff",
 ]

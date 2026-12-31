@@ -35,8 +35,6 @@ All commands use `uv run` internally. Run them via `make`:
 | `make lint`            | Run `ruff check` + `mypy`                        |
 | `make format`          | Run `ruff format` + `ruff check --fix`           |
 | `make build-rust`      | Build the Rust extension (after changes in `rust_ext`) |
-| `make benchmark`       | Run benchmarks, save JSON, generate charts       |
-| `make benchmark-report`| Re-generate charts from existing benchmark JSON  |
 | `make clean`           | Remove build artifacts, `.so`, `__pycache__`, etc|
 
 Every maintenance script must have a target in the `Makefile`.

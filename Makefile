@@ -21,16 +21,6 @@ format:  ## Run ruff format
 	uv run ruff format postalign/ tests/
 	uv run ruff check --fix postalign/ tests/
 
-benchmark:  ## Run performance benchmarks (saves JSON + generates charts)
-	@mkdir -p benchmarks/data/charts
-	uv run python -m pytest benchmarks/bench_codon_align.py -v \
-		--benchmark-only \
-		--benchmark-json=benchmarks/data/results.json
-	uv run python benchmarks/generate_report.py
-
-benchmark-report:  ## Re-generate charts from existing benchmark JSON
-	uv run python benchmarks/generate_report.py
-
 build-rust:  ## Build the Rust extension
 	uv sync --reinstall-package post-align
 
@@ -39,4 +29,4 @@ clean:  ## Remove build artifacts, .so, __pycache__, etc.
 	find . -not -path './.venv/*' -type f -name '*.so' -delete 2>/dev/null || true
 	rm -rf build/ dist/ *.egg-info .pytest_cache .mypy_cache
 
-.PHONY: help install-dev test coverage lint format benchmark benchmark-report build-rust clean
+.PHONY: help install-dev test coverage lint format build-rust clean

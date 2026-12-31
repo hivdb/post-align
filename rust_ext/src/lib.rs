@@ -26,7 +26,7 @@ const SEQGAP: i32 = 2;
 fn placement_scores(scores: &Bound<'_, PyDict>, gap_type: i32) -> PyResult<Vec<PlacementScore>> {
     let Some(inner) = scores.get_item(gap_type)? else { return Ok(Vec::new()) };
     inner
-        .downcast::<PyDict>()?
+        .cast::<PyDict>()?
         .iter()
         .map(|(key, score)| {
             let (pos, size) = key.extract()?;
@@ -151,7 +151,7 @@ fn codon_align_sam(
         tuples.into_iter().map(|(name, ranges)| Region { name, ranges }).collect()
     };
     let codfreq = codfreq.map(|(genes, untranslated)| (to_regions(genes), to_regions(untranslated)));
-    let stats = py.allow_threads(|| {
+    let stats = py.detach(|| {
         pool.install(|| match &codfreq {
             None => {
                 let write = |text: Vec<u8>| output.write_all(&text);

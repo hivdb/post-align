@@ -149,12 +149,6 @@ released version, never from the code under test.
 `tests/test_keep_frameshifts.py` covers `--keep-frameshifts`, with handmade cases
 and SRA reads of five platforms (`tests/regression/read_sets.py`).
 
-### Run benchmarks
-
-```bash
-make benchmark
-```
-
 ### Release
 
 1. Change `VERSION` in `postalign/version.py`, describe the changes in
