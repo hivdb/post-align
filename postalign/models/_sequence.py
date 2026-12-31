@@ -1,7 +1,5 @@
 from typing import TypeAlias
 
-import cython  # type: ignore
-
 from .aa_position import AAPosition
 from .na_position import NAPosition, NAPositionList
 
@@ -17,7 +15,6 @@ SKIP_VALIDATION = _SkipValidationSentinel()
 VALID_NOTATIONS: dict[type[NAPosition] | type[AAPosition], bytes] = {NAPosition: b'ACGTUWSMKRYBDHVN.-'}
 
 
-@cython.ccall
 def sanitize_sequence(
     seqtext: list[NAPosition] | list[AAPosition] | NAPositionList,
     seqtype: type[NAPosition] | type[AAPosition],

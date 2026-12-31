@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.1
+
+### Changed
+
+- Cython is gone: it is no longer a dependency, and the optional `make build-ext` that
+  compiled the Python code is removed. The work is done in Rust since 0.2.0, and the
+  results are the same.
+
 ## 0.3.0
 
 ### Added

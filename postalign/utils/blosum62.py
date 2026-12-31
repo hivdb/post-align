@@ -1,7 +1,5 @@
 from itertools import product
 
-import cython  # type: ignore
-
 BLOSUM62: dict[tuple[int, ...], int] = {
     tuple(b'AA'): 4,
     tuple(b'AC'): 0,
@@ -406,7 +404,6 @@ BLOSUM62: dict[tuple[int, ...], int] = {
 }
 
 
-@cython.ccall
 def blosum62_score(
     a: bytes,
     b: bytes,

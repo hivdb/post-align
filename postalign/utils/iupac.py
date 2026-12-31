@@ -1,5 +1,3 @@
-import cython  # type: ignore
-
 IUPAC: dict[int, set[int]] = {
     ord(b'A'): set(b'A'),
     ord(b'C'): set(b'C'),
@@ -20,7 +18,6 @@ IUPAC: dict[int, set[int]] = {
 }
 
 
-@cython.ccall
 def iupac_score(na_a: int, na_b: int, del_as: int = ord(b'-')) -> float:
     if na_a == na_b == del_as:
         # both are in-frame deletions, no penalty applied

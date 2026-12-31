@@ -4,7 +4,7 @@
 
 ```
 postalign/processors/
-├── codon_alignment.py          # Python/Cython backend + CLI entry point
+├── codon_alignment.py          # Python backend + CLI entry point
 ├── codon_alignment_rust.py     # Rust backend (thin PyO3 wrapper)
 └── __init__.py                 # re-exports codon_alignment
 
@@ -34,7 +34,7 @@ def codon_align(
 ) -> RefSeqPair:
 ```
 
-Main entry point for the **Python/Cython** backend.
+Main entry point for the **Python** backend.
 
 | Parameter | Type | Description |
 |-----------|------|-------------|

@@ -1,11 +1,7 @@
-import cython  # type: ignore
-
 from ..models import NAPosition
 from ..models.na_position import NAPositionList
 
 
-@cython.ccall
-@cython.returns(tuple)
 def group_by_codons(
     refnas: list[NAPosition], seqnas: list[NAPosition]
 ) -> tuple[list[list[NAPosition]], list[list[NAPosition]]]:
@@ -29,8 +25,6 @@ def group_by_codons(
     return refcodons, seqcodons
 
 
-@cython.ccall
-@cython.returns(slice)
 def find_codon_trim_slice(codons: list[list[NAPosition]]) -> slice:
     left_trim: int = 0
     for idx, codon in enumerate(codons):
@@ -48,8 +42,6 @@ def find_codon_trim_slice(codons: list[list[NAPosition]]) -> slice:
     return slice(left_trim, right_trim)
 
 
-@cython.ccall
-@cython.returns(list)
 def group_by_gene_codons(
     refnas: NAPositionList,
     seqnas: NAPositionList,

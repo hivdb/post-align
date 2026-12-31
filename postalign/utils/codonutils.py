@@ -1,6 +1,5 @@
 from itertools import product
 
-import cython  # type: ignore
 from more_itertools import chunked
 
 from ..models import NAPosition
@@ -95,13 +94,10 @@ AMBIGUOUS_NAS: dict[int, tuple[int, ...]] = {
 }
 
 
-@cython.cfunc
-@cython.inline
-@cython.returns(tuple)
 def _translate_codon(
     nas: tuple[int, ...],
-    fs_as: tuple[int],
-    del_as: tuple[int],
+    fs_as: tuple[int, ...],
+    del_as: tuple[int, ...],
 ) -> tuple[int, ...]:
     if nas in CODON_TABLE:
         return CODON_TABLE[nas]
@@ -129,8 +125,6 @@ def _translate_codon(
     return aas_tuple
 
 
-@cython.ccall
-@cython.returns(bytes)
 def translate_codon(nas: list[NAPosition], fs_as: bytes = b'X', del_as: bytes = b'-') -> bytes:
     nas = nas[:3]
     nas_bytes: bytes = NAPosition.as_bytes(nas)
@@ -138,8 +132,6 @@ def translate_codon(nas: list[NAPosition], fs_as: bytes = b'X', del_as: bytes = 
     return bytes(aas)
 
 
-@cython.ccall
-@cython.returns(list)
 def translate_codons(nas: list[NAPosition], fs_as: bytes = b'X', del_as: bytes = b'-') -> list[bytes]:
     nas_bytes: bytes = NAPosition.as_bytes(nas)
     codon: list[int]
@@ -152,14 +144,10 @@ def translate_codons(nas: list[NAPosition], fs_as: bytes = b'X', del_as: bytes =
     return all_aas
 
 
-@cython.ccall
-@cython.returns(list)
 def get_codons(aa: int) -> list[bytes]:
     return REVERSE_CODON_TABLE[aa]
 
 
-@cython.ccall
-@cython.returns(cython.bint)
 def compare_codon(base: bytes, target: bytes) -> bool:
     ha: int
     sna: int

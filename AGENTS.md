@@ -9,7 +9,7 @@ HIV bioinformatics toolkit that refines pairwise and multiple alignments, with c
 - **`Sequence`** (`postalign/models/sequence.py`): nucleotides in an `NAPositionList`, with the history of modifiers.
 - **`NAPosition`, `NAPositionList`**: one nucleotide (`notation`, `pos`, `flag`, `is_gap`, `payload`) and a list of them, both written in Rust (`rust_ext/src/position.rs`).
 - **Codon alignment**: the main algorithm. Sequences and short reads (`save-sam`) share one Rust implementation, `rust_ext/src/core.rs`. `postalign/processors/codon_alignment.py` is a readable Python reference with the same `codon_align()` API; both must give the same results.
-- **Cython**: hot functions in Python carry `@cython.*` decorators for optional compilation. Without compilation they do nothing.
+- **Performance**: hot code belongs in Rust. The Python code is not compiled.
 
 ## Code Quality
 
@@ -35,7 +35,6 @@ All commands use `uv run` internally. Run them via `make`:
 | `make lint`            | Run `ruff check` + `mypy`                        |
 | `make format`          | Run `ruff format` + `ruff check --fix`           |
 | `make build-rust`      | Build the Rust extension (after changes in `rust_ext`) |
-| `make build-ext`       | Build Cython extensions                          |
 | `make benchmark`       | Run benchmarks, save JSON, generate charts       |
 | `make benchmark-report`| Re-generate charts from existing benchmark JSON  |
 | `make clean`           | Remove build artifacts, `.so`, `__pycache__`, etc|

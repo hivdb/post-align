@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=77", "cython>=3.0", "setuptools-rust>=1.11"]
+requires = ["setuptools>=77", "setuptools-rust>=1.11"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -34,7 +34,6 @@ dependencies = [
     "more-itertools>=10.0.0",
     "orjson>=3.10.0",
     "pafpy>=0.2.0",
-    "cython>=3.0",
 ]
 
 [project.urls]
@@ -52,15 +51,12 @@ dev = [
     "pytest-benchmark",
     "pytest-cov",
     "ruff",
-    "setuptools>=77",
-    "types-setuptools",
 ]
 
 # compile the Rust extension again when one of these files changes
 [tool.uv]
 cache-keys = [
     {file = "pyproject.toml"},
-    {file = "setup.py"},
     {file = "postalign/version.py"},
     {file = "rust_ext/Cargo.*"},
     {file = "rust_ext/src/*.rs"},

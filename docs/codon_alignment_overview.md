@@ -56,7 +56,7 @@ input pair (ref, seq)
 
 | Backend | Module | When to use |
 |---------|--------|-------------|
-| **Python/Cython** | `postalign.processors.codon_alignment` | Default for development, debugging, and when the Rust extension is unavailable. Compiled to C via Cython for ~2× speedup over pure Python. |
+| **Python** | `postalign.processors.codon_alignment` | Readable reference of the algorithm, for development and debugging. |
 | **Rust** | `postalign.processors.codon_alignment_rust` | Production workloads (NGS scale).  Same algorithm in Rust via PyO3.  All gap positions of a window are scored in one linear pass with prefix sums.  Also used for short reads (`save-sam`). |
 
 Select the backend at the CLI level:

@@ -34,13 +34,9 @@ benchmark-report:  ## Re-generate charts from existing benchmark JSON
 build-rust:  ## Build the Rust extension
 	uv sync --reinstall-package post-align
 
-build-ext:  ## Build Cython extensions
-	uv run python setup.py build_ext --inplace
-
 clean:  ## Remove build artifacts, .so, __pycache__, etc.
 	find . -not -path './.venv/*' -type d -name __pycache__ -exec rm -rf {} + 2>/dev/null || true
 	find . -not -path './.venv/*' -type f -name '*.so' -delete 2>/dev/null || true
-	find . -not -path './.venv/*' -type f -name '*.c' -not -name 'codon_alignment.c' -delete 2>/dev/null || true
 	rm -rf build/ dist/ *.egg-info .pytest_cache .mypy_cache
 
-.PHONY: help install-dev test coverage lint format benchmark benchmark-report build-ext build-rust clean
+.PHONY: help install-dev test coverage lint format benchmark benchmark-report build-rust clean

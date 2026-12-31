@@ -4,7 +4,7 @@ Tests the public API only — no internal functions — so the test suite
 remains valid across the Python and Rust backends.
 
 The autouse fixture ``_codon_align_impl`` parametrizes every test in
-this module over the pure-Python/Cython backend and the Rust-accelerated
+this module over the pure-Python backend and the Rust-accelerated
 backend, ensuring identical outputs.
 """
 

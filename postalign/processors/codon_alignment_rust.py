@@ -5,14 +5,11 @@ Thin wrapper around ``postalign_rs.codon_align``.  It exposes the same
 two are interchangeable.  Short reads (``save-sam``) use the same Rust core.
 """
 
-import cython  # type: ignore
 import postalign_rs
 
 from ..models import RefSeqPair, Sequence
 
 
-@cython.ccall
-@cython.returns(tuple)
 def codon_align(
     refseq: Sequence,
     seq: Sequence,

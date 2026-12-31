@@ -131,7 +131,7 @@ This also compiles the Rust module. `uv run` compiles it again after a change in
 `rust_ext`.
 
 The Python backend (`codon-alignment --backend python`) is a readable
-reference of the algorithm. `make build-ext` compiles it with Cython.
+reference of the algorithm.
 
 ### Run tests
 

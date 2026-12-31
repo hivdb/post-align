@@ -24,9 +24,7 @@ fn clone_opt_pyobj(opt: &Option<PyObject>) -> Option<PyObject> {
 
 /// A single nucleotide-acid position.
 ///
-/// Drop-in replacement for the Cython `NAPosition` class.  All fields,
-/// constructor parameters, dunder methods, and static/class methods
-/// are preserved so that existing Python code works unchanged.
+/// `tests/test_naposition_api.py` describes the Python API of this class.
 #[pyclass(module = "postalign_rs")]
 #[derive(Debug)]
 pub struct NAPosition {

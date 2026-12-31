@@ -2,9 +2,7 @@
 
 Tests every field, constructor parameter, dunder method, and
 static/class method on NAPosition to serve as a compatibility
-contract when migrating from Cython to Rust #[pyclass].
-
-All tests here must pass *unchanged* after the migration.
+contract for the Rust #[pyclass].
 """
 
 from copy import copy

@@ -142,6 +142,4 @@ dmypy.json
 *.swp
 *.swo
 
-*.c
-
 benchmarks
