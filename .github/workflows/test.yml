@@ -38,7 +38,6 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: '3.13'
-      - run: rustup component add llvm-tools-preview
       - run: cargo install cargo-llvm-cov --version 0.9.4 --locked
       - run: pip install uv
       - run: make install-dev

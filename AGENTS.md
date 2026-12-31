@@ -31,7 +31,7 @@ All commands use `uv run` internally. Run them via `make`:
 |------------------------|--------------------------------------------------|
 | `make install-dev`     | Install dependencies with uv, compile Rust       |
 | `make test`            | Run test suite (`pytest tests/ -v`)              |
-| `make coverage`        | Test coverage of Python and Rust, fails below 90% |
+| `make coverage`        | Line and branch coverage of Python and Rust, fails below 90% |
 | `make lint`            | Run `ruff check` + `mypy`                        |
 | `make format`          | Run `ruff format` + `ruff check --fix`           |
 | `make docs`            | Build the documentation (Sphinx), fails on warnings |

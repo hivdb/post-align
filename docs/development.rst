@@ -16,7 +16,7 @@ use the command line from the repository, run ``uv run python -m postalign.entry
 
 =====================  ==========================================================
 ``make test``          Run the tests
-``make coverage``      Measure the coverage of Python and Rust, at least 90%
+``make coverage``      Measure the coverage of lines and branches, at least 90%
 ``make lint``          Check the code with ruff and mypy
 ``make format``        Format the code
 ``make build-rust``    Compile the Rust module
