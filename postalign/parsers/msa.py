@@ -19,8 +19,17 @@ def load(msafp: TextIO, reference: str, seqtype: type[Position]) -> Generator[Re
         except StopIteration:
             raise click.ClickException(f'Unable to locate reference {reference!r} (--reference)') from None
     else:
-        refseq = next(ref_finder)
+        try:
+            refseq = next(iter(ref_finder))
+        except StopIteration:
+            raise click.ClickException('The alignment file has no sequence') from None
 
     for seq in sequences:
-        if seq != refseq:
-            yield refseq, seq
+        if seq is refseq:
+            continue
+        if len(seq) != len(refseq):
+            raise click.ClickException(
+                f'{seq.header!r} is not aligned to the reference {refseq.header!r}: it has {len(seq)} columns '
+                f'(only letters of nucleotides, "-" and "." count) instead of {len(refseq)}'
+            )
+        yield refseq, seq

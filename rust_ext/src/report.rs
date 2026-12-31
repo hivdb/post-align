@@ -133,10 +133,13 @@ fn gene_codons<'a>(refnas: &'a [Na], seqnas: &'a [Na], ranges: &[(i32, i32)]) ->
 
 /// Write the reports of all genes. Codons with `trim_flag` are left out.
 pub fn gene_reports(refnas: &[Na], seqnas: &[Na], genes: &[Gene], trim_flag: i32) -> String {
+    // in an MSA, both have a gap where another sequence has an insertion
+    let columns = refnas.iter().zip(seqnas).filter(|(r, s)| !is_gap(r.notation) || !is_gap(s.notation));
+    let (refnas, seqnas): (Vec<Na>, Vec<Na>) = columns.map(|(r, s)| (*r, *s)).unzip();
     let mut json = Json { out: String::with_capacity(1 << 16), depth: BASE_DEPTH, is_empty: true };
     json.open('[');
     for (name, ranges) in genes {
-        let mut codons = gene_codons(refnas, seqnas, ranges);
+        let mut codons = gene_codons(&refnas, &seqnas, ranges);
         codons.retain(|c| c.refnas.len() > 2 && c.seqnas[..3].iter().all(|na| na.flag & trim_flag == 0));
 
         json.separator();

@@ -72,9 +72,11 @@ def save_json(
         yield '[\n'
         for idx, (refseq, seq) in enumerate(iterator):
             reports: str = postalign_rs.gene_reports_json(refseq.nas, seq.nas, genes, PositionFlag.TRIM_BY_SEQ)
+            # minimap2 gets numbers as names, which come before the original ones
+            name: str = seq.description if seq.header == str(seq.seqid) else seq.headerdesc
             head: str = dump_fields(
                 {
-                    'Name': seq.description,
+                    'Name': name,
                     'Modifiers': [[str(mod) for mod in mods] for _, mods in seq.modifiers],
                 }
             )

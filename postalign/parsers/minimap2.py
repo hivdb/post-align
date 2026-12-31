@@ -26,7 +26,7 @@ def load(
     mm2_cmd: list[str] = ['minimap2'] if minimap2_execute is None else list(minimap2_execute)
     with TemporaryDirectory(prefix='postalign-minimap2-') as dirname:
         tempdir = Path(dirname)
-        ref = next(iter(fasta.load(reference, seqtype, remove_gaps=True)))
+        ref = fasta.load_first(reference, seqtype)
         refpath = tempdir / 'target.fa'
         with refpath.open('w') as fp:
             fp.write(f'>{ref.headerdesc}\n{ref.seqtext_as_str}')
@@ -34,17 +34,20 @@ def load(
         with seqpath.open('w') as fp:
             for seq in fasta.load(fastafp, seqtype, remove_gaps=True):
                 fp.write(f'>{seq.seqid} {seq.headerdesc}\n{seq.seqtext_as_str}\n')
-        proc = Popen(
-            [
-                *mm2_cmd,
-                '-c',  # output CIGAR in PAF
-                str(refpath),  # target.fa
-                str(seqpath),
-            ],  # query.fa
-            stdout=PIPE,
-            stderr=PIPE,
-            encoding='utf-8',
-        )
+        try:
+            proc = Popen(
+                [
+                    *mm2_cmd,
+                    '-c',  # output CIGAR in PAF
+                    str(refpath),  # target.fa
+                    str(seqpath),
+                ],  # query.fa
+                stdout=PIPE,
+                stderr=PIPE,
+                encoding='utf-8',
+            )
+        except FileNotFoundError as exc:
+            raise click.ClickException(f'{mm2_cmd[0]!r} is not installed, or not on the PATH') from exc
         try:
             # TODO: allow to specify timeout through input
             outs, errs = proc.communicate(timeout=DEFAULT_TIMEOUT)
@@ -52,7 +55,7 @@ def load(
             proc.kill()
             outs, errs = proc.communicate()
         if proc.returncode != 0:
-            raise click.ClickException(f'Error happened during xecuting minimap2: {errs}')
+            raise click.ClickException(f'Error happened while executing minimap2: {errs}')
         paffp = StringIO(outs)
         # read before the folder is deleted: Windows cannot delete open files
         seqfp, reffp = StringIO(seqpath.read_text()), StringIO(refpath.read_text())

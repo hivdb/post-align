@@ -55,7 +55,12 @@ def test_genbank_sequences(name: str) -> None:
 @pytest.mark.parametrize('case', pipeline_cases.CASES)
 def test_pipeline(case: str) -> None:
     with lzma.open(common.DATA / 'pipeline.json.xz', 'rt') as fp:
-        assert common.run_pipeline(case) == json.load(fp)[case]
+        expected = json.load(fp)
+    # The release reported false insertions, and names without their first word, for an MSA.
+    # These results are those of 0.3.1, reviewed by hand.
+    with lzma.open(common.DATA / 'pipeline_msa.json.xz', 'rt') as fp:
+        expected |= json.load(fp)
+    assert common.run_pipeline(case) == expected[case]
 
 
 # stands in for minimap2: keeps its arguments and input, prints a stored result

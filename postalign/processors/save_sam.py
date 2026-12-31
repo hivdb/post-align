@@ -12,7 +12,7 @@ import click
 import postalign_rs
 
 from ..cli import cli
-from ..models import Message, NAPosition, RefSeqPair
+from ..models import Message, NAPosition, RefSeqPair, Sequence
 from ..parsers import fasta
 from ..processor import CodonAlignmentParams, Processor, output_processor
 
@@ -100,24 +100,29 @@ def process_sam(
     if not isinstance(last_processor, SamProcessor):
         raise click.ClickException("alignment format 'SAM' must be saved with save-sam or save-codfreq")
 
-    refseq: bytes = next(fasta.load(reference, NAPosition, remove_gaps=True)).seqtext_as_str.encode('ASCII')
+    refseq: Sequence = fasta.load_first(reference, NAPosition)
+    refsize: int = len(refseq)
     steps: list[CodonAlignmentParams] = []
     for processor in processors[:-1]:
         params = processor.codon_alignment_params
         if params is None:
             raise click.ClickException(f"{processor.command_name} does not support alignment format 'SAM'")
-        steps.append(params if params.ref_end > 0 else params._replace(ref_end=len(refseq)))
+        steps.append(params if params.ref_end > 0 else params._replace(ref_end=refsize))
 
     output_sam.flush()
-    reads, gapped, changed = postalign_rs.codon_align_sam(
-        input_sam.fileno(),
-        output_sam.fileno(),
-        refseq,
-        steps,
-        last_processor.threads,
-        last_processor.keep_frameshifts,
-        last_processor.compare_reads,
-        last_processor.codfreq,
-    )
+    try:
+        reads, gapped, changed = postalign_rs.codon_align_sam(
+            input_sam.fileno(),
+            output_sam.fileno(),
+            refseq.nas.as_bytes(),
+            refseq.header.encode('ASCII', 'ignore'),
+            steps,
+            last_processor.threads,
+            last_processor.keep_frameshifts,
+            last_processor.compare_reads,
+            last_processor.codfreq,
+        )
+    except ValueError as exc:
+        raise click.ClickException(str(exc)) from exc
     if verbose:
         click.echo(f'{reads} reads, {gapped} with gaps, {changed} realigned', err=True)

@@ -2,7 +2,7 @@ import re
 
 from ..models import NAPositionList
 
-CIGAR_PATTERN = re.compile(r'(\d+)([MNDI])')
+CIGAR_PATTERN = re.compile(r'(\d+)([MNDI=X])')
 
 
 def _get_alignment(
@@ -41,6 +41,8 @@ class CIGAR:
         self.ref_start = ref_start
         self.seq_start = seq_start
         self.cigar_string = cigar_string
+        if not re.fullmatch(rf'({CIGAR_PATTERN.pattern})*', cigar_string):
+            raise ValueError(f'Unsupported CIGAR: {cigar_string!r}')
         self.cigar_tuple = [(int(num), op) for num, op in CIGAR_PATTERN.findall(cigar_string)]
 
     def get_cigar_string(self: 'CIGAR') -> str:

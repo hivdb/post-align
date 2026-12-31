@@ -10,14 +10,16 @@ mod report;
 mod scoring;
 
 use std::fs::File;
-use std::io::{BufReader, BufWriter, Write};
+use std::io::{BufReader, BufWriter, Read, Write};
 
+use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 
 use crate::core::{Params, PlacementScore};
 use crate::counting::{CodFreq, Region};
 use crate::position::NAPositionList;
+use crate::reads::Reference;
 
 const REFGAP: i32 = 1;
 const SEQGAP: i32 = 2;
@@ -119,15 +121,17 @@ type RegionTuple = (String, Vec<(usize, usize)>);
 /// `compare_reads` aligns the reads to the haplotypes they have in common, see `haplotypes.rs`.
 /// With `codfreq`, the output is a CodFreq file instead of SAM. It is a tuple of the
 /// genes and the untranslated regions to write.
+/// If the SAM file has several references, only reads of `refname` are aligned and counted.
 /// Returns the numbers of reads, reads with gaps, and changed reads.
 #[pyfunction]
-#[pyo3(signature = (input_fd, output_fd, refseq, steps, threads, keep_frameshifts, compare_reads, codfreq))]
+#[pyo3(signature = (input_fd, output_fd, refseq, refname, steps, threads, keep_frameshifts, compare_reads, codfreq))]
 #[allow(clippy::too_many_arguments)]
 fn codon_align_sam(
     py: Python<'_>,
     input_fd: i32,
     output_fd: i32,
     refseq: &[u8],
+    refname: &[u8],
     steps: Vec<(i64, i64, Bound<'_, PyDict>, i32, i32)>,
     threads: usize,
     keep_frameshifts: bool,
@@ -141,7 +145,10 @@ fn codon_align_sam(
             Ok(Params { keep_frameshifts, ..params })
         })
         .collect::<PyResult<Vec<_>>>()?;
-    let input = BufReader::new(open_duplicate(py, input_fd)?);
+    let mut input = BufReader::new(open_duplicate(py, input_fd)?);
+    let header = py.detach(|| reads::read_header(&mut input))?;
+    let reference = Reference::new(refseq, refname, &header).map_err(PyValueError::new_err)?;
+    let input = header.chain(input);
     let mut output = BufWriter::new(open_duplicate(py, output_fd)?);
     let pool = rayon::ThreadPoolBuilder::new()
         .num_threads(threads)
@@ -155,7 +162,7 @@ fn codon_align_sam(
         pool.install(|| match &codfreq {
             None => {
                 let write = |text: Vec<u8>| output.write_all(&text);
-                let stats = reads::align_sam(input, refseq, &steps, compare_reads, |text| text, write)?;
+                let stats = reads::align_sam(input, reference, &steps, compare_reads, |text| text, write)?;
                 output.flush()?;
                 Ok::<_, std::io::Error>(stats)
             }
@@ -163,14 +170,14 @@ fn codon_align_sam(
                 let mut total = CodFreq::new(genes, untranslated);
                 let count = |text: Vec<u8>| {
                     let mut part = CodFreq::new(genes, untranslated);
-                    part.count(&text);
+                    part.count(&text, reference);
                     part
                 };
                 let merge = |part| {
                     total.merge(part);
                     Ok(())
                 };
-                let stats = reads::align_sam(input, refseq, &steps, compare_reads, count, merge)?;
+                let stats = reads::align_sam(input, reference, &steps, compare_reads, count, merge)?;
                 total.write(refseq, &steps, output)?;
                 Ok(stats)
             }
