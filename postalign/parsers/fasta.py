@@ -1,3 +1,5 @@
+"""FASTA files."""
+
 from collections.abc import Generator
 from typing import TextIO
 
@@ -9,6 +11,15 @@ GAP_CHARS = b'.-'
 
 
 def load(fp: TextIO, seqtype: type[Position], *, remove_gaps: bool = False) -> Generator[Sequence, None, None]:
+    """Read a FASTA file.
+
+    Lines that begin with ``#`` are comments. Letters that are no nucleotides are left out.
+
+    :param fp: the FASTA file
+    :param seqtype: type of the positions, ``NAPosition``
+    :param remove_gaps: remove ``-`` and ``.``
+    :returns: the sequences, numbered from 1
+    """
     header: str = ''
     curseq: bytearray = bytearray()
     seqid: int = 0

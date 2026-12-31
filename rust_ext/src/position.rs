@@ -22,23 +22,28 @@ fn clone_opt_pyobj(opt: &Option<Py<PyAny>>) -> Option<Py<PyAny>> {
 // NAPosition
 // ---------------------------------------------------------------------------
 
-/// A single nucleotide-acid position.
+/// One nucleotide or gap.
 ///
-/// `tests/test_naposition_api.py` describes the Python API of this class.
+/// The static methods work on lists of them; `NAPositionList` is faster.
 #[pyclass(module = "postalign_rs")]
 #[derive(Debug)]
 pub struct NAPosition {
+    /// Letter, as its ASCII code.
     #[pyo3(get, set)]
     pub notation: i32,
+    /// Position in the sequence from 1, or -1 for a gap.
     #[pyo3(get, set)]
     pub pos: i32,
+    /// Bits of `PositionFlag`.
     // NOTE: we do NOT use `#[pyo3(set)]` on `flag` because PyO3
     // would generate `set_flag` which clashes with our static method
     // of the same name.  We implement the setter manually instead.
     #[pyo3(get)]
     pub flag: i32,
+    /// Whether it is `-` or `.`.
     #[pyo3(get)]
     pub is_gap: bool,
+    /// Anything that belongs to it, or `None`.
     #[pyo3(get, set)]
     pub payload: Option<Py<PyAny>>,
 }
@@ -675,35 +680,43 @@ impl NAPositionList {
 
     // -- Bulk read operations ------------------------------------------------
 
+    /// Number of gaps.
     fn count_gaps(&self) -> usize {
         self.nas.iter().filter(|na| is_gap_byte(na.notation)).count()
     }
 
+    /// Number of elements that are not gaps.
     fn count_nongaps(&self) -> usize {
         self.nas.len() - self.count_gaps()
     }
 
+    /// True if any element is a gap.
     fn any_has_gap(&self) -> bool {
         self.nas.iter().any(|na| is_gap_byte(na.notation))
     }
 
+    /// True if all elements are gaps.
     fn all_have_gap(&self) -> bool {
         self.nas.iter().all(|na| is_gap_byte(na.notation))
     }
 
+    /// True if any element has one of the flag bits.
     fn any_has_flag(&self, flag: i32) -> bool {
         self.nas.iter().any(|na| na.flag & flag != 0)
     }
 
+    /// True if every element has one of the flag bits.
     fn all_have_flag(&self, flag: i32) -> bool {
         self.nas.iter().all(|na| na.flag & flag != 0)
     }
 
+    /// The notations as bytes.
     fn as_bytes<'py>(&self, py: Python<'py>) -> Bound<'py, PyBytes> {
         let notations: Vec<u8> = self.nas.iter().map(|na| na.notation).collect();
         PyBytes::new(py, &notations)
     }
 
+    /// The notations as text.
     fn as_str(&self) -> String {
         self.nas.iter().map(|na| na.notation as char).collect()
     }
@@ -729,6 +742,7 @@ impl NAPositionList {
         NAPositionList { nas }
     }
 
+    /// Copy without gaps.
     fn remove_gaps(&self) -> NAPositionList {
         self.without(b"-.")
     }
@@ -770,19 +784,23 @@ impl NAPositionList {
 
     // -- Index operations ----------------------------------------------------
 
+    /// The first position, or -1 if there are only gaps.
     fn min_pos(&self) -> i32 {
         self.nas.iter().map(|na| na.pos).find(|&p| p > 0).unwrap_or(-1)
     }
 
+    /// The last position, or -1 if there are only gaps.
     fn max_pos(&self) -> i32 {
         self.nas.iter().rev().map(|na| na.pos).find(|&p| p > 0).unwrap_or(-1)
     }
 
+    /// Index of the first element in `start..stop` that is not a gap, or -1.
     #[pyo3(signature = (start=-1, stop=-1))]
     fn min_nongap_index(&self, start: i64, stop: i64) -> i64 {
         self.nongap_indices(start, stop).next().unwrap_or(-1)
     }
 
+    /// Index of the last element in `start..stop` that is not a gap, or -1.
     #[pyo3(signature = (start=-1, stop=-1))]
     fn max_nongap_index(&self, start: i64, stop: i64) -> i64 {
         self.nongap_indices(start, stop).next_back().unwrap_or(-1)
@@ -828,18 +846,22 @@ impl NAPositionList {
 // AAPosition (stub — all methods raise NotImplementedError)
 // ---------------------------------------------------------------------------
 
-/// Amino-acid position stub.
+/// One amino acid. No command uses it yet.
 #[pyclass(module = "postalign_rs")]
 #[derive(Debug)]
 pub struct AAPosition {
+    /// Letter, as its ASCII code.
     #[pyo3(get, set)]
     pub notation: i32,
+    /// Position in the sequence from 1, or -1 for a gap.
     #[pyo3(get, set)]
     pub pos: i32,
     #[pyo3(get, set)]
     pub flag: i32,
+    /// Whether it is `-` or `.`.
     #[pyo3(get)]
     pub is_gap: bool,
+    /// Anything that belongs to it, or `None`.
     #[pyo3(get, set)]
     pub payload: Option<Py<PyAny>>,
 }
@@ -876,6 +898,7 @@ impl AAPosition {
         ))
     }
 
+    /// Create a list of gaps.
     #[classmethod]
     #[pyo3(signature = (gaplen,))]
     fn init_gaps(
@@ -888,6 +911,7 @@ impl AAPosition {
         ))
     }
 
+    /// Create a list from a byte sequence.
     #[classmethod]
     #[pyo3(signature = (seq_text, seq_payload=None))]
     fn init_from_bytes(

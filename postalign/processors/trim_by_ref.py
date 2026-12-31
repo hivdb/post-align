@@ -1,3 +1,5 @@
+"""``trim-by-ref``: remove what is outside of the reference."""
+
 import re
 from collections.abc import Iterable
 
@@ -11,6 +13,11 @@ RIGHT_TRIM_PATTERN: re.Pattern = re.compile(r'[.-]+$')
 
 
 def find_trim_slice(seq: Sequence) -> slice:
+    """Find the part of a sequence without the gaps at both ends.
+
+    :param seq: the sequence
+    :returns: the slice to keep
+    """
     left_trim: int | None = None
     seqtext_str: str = seq.seqtext_as_str
     match: re.Match | None = LEFT_TRIM_PATTERN.search(seqtext_str)

@@ -1,3 +1,5 @@
+"""The genetic code, also for ambiguous nucleotides and gaps."""
+
 from itertools import product
 
 from more_itertools import chunked
@@ -126,6 +128,13 @@ def _translate_codon(
 
 
 def translate_codon(nas: list[NAPosition], fs_as: bytes = b'X', del_as: bytes = b'-') -> bytes:
+    """Translate one codon.
+
+    :param nas: its nucleotides; more than three are ignored
+    :param fs_as: result for a codon that is not complete
+    :param del_as: result for a deleted codon
+    :returns: all possible amino acids, sorted
+    """
     nas = nas[:3]
     nas_bytes: bytes = NAPosition.as_bytes(nas)
     aas: tuple[int, ...] = _translate_codon(tuple(nas_bytes), tuple(fs_as), tuple(del_as))
@@ -133,6 +142,13 @@ def translate_codon(nas: list[NAPosition], fs_as: bytes = b'X', del_as: bytes = 
 
 
 def translate_codons(nas: list[NAPosition], fs_as: bytes = b'X', del_as: bytes = b'-') -> list[bytes]:
+    """Translate a sequence that begins with a codon.
+
+    :param nas: the nucleotides
+    :param fs_as: result for a codon that is not complete
+    :param del_as: result for a deleted codon
+    :returns: all possible amino acids of each codon
+    """
     nas_bytes: bytes = NAPosition.as_bytes(nas)
     codon: list[int]
     fs_as_tuple: tuple[int, ...] = tuple(fs_as)
@@ -145,10 +161,21 @@ def translate_codons(nas: list[NAPosition], fs_as: bytes = b'X', del_as: bytes =
 
 
 def get_codons(aa: int) -> list[bytes]:
+    """List the codons of an amino acid.
+
+    :param aa: the amino acid
+    :returns: the codons
+    """
     return REVERSE_CODON_TABLE[aa]
 
 
 def compare_codon(base: bytes, target: bytes) -> bool:
+    """Check if an ambiguous codon can be a certain one.
+
+    :param base: the codon, without ambiguous nucleotides
+    :param target: the codon to check
+    :returns: false also if *target* has a nucleotide that can be three or more bases
+    """
     ha: int
     sna: int
     tna: int

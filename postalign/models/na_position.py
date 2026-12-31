@@ -1,3 +1,5 @@
+"""Nucleotides and gaps. The classes are written in Rust (``rust_ext/src/position.rs``)."""
+
 from postalign_rs import NAPosition, NAPositionList, enumerate_seq_pos
 
 GAP_CHAR: int = ord(b'-')

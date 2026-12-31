@@ -21,6 +21,16 @@ def sanitize_sequence(
     header: str,
     skip_invalid: bool | _SkipValidationSentinel,
 ) -> NAPositionList:
+    """Check the nucleotides of a new sequence, and remove those that are not valid.
+
+    :param seqtext: the nucleotides
+    :param seqtype: type of the positions
+    :param header: name of the sequence, for the error message
+    :param skip_invalid: remove invalid notations instead of raising an error
+    :returns: the valid nucleotides
+    :raises NotImplementedError: for amino acids
+    :raises ValueError: if there are invalid notations and *skip_invalid* is false
+    """
     if seqtype == AAPosition:
         raise NotImplementedError('Amino acid is not yet supported')
 

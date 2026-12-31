@@ -1,3 +1,5 @@
+"""Multiple sequence alignments (MSA) in FASTA format."""
+
 from collections.abc import Generator, Iterable
 from itertools import tee
 from typing import TextIO
@@ -9,6 +11,14 @@ from . import fasta
 
 
 def load(msafp: TextIO, reference: str, seqtype: type[Position]) -> Generator[RefSeqPair, None, None]:
+    """Read an MSA as pairs of the reference and each other row.
+
+    :param msafp: the FASTA file
+    :param reference: name of the reference row, or an empty text for the first row
+    :param seqtype: type of the positions, ``NAPosition``
+    :returns: pairs of the reference and a sequence
+    :raises click.ClickException: if there is no such row, or if rows differ in length
+    """
     ref_finder: Iterable[Sequence]
     sequences: Iterable[Sequence] = fasta.load(msafp, seqtype)
     ref_finder, sequences = tee(sequences, 2)

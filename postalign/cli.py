@@ -1,3 +1,9 @@
+"""The ``postalign`` command: reads an alignment and passes it through a chain of processors.
+
+Each subcommand creates a :class:`~postalign.processor.Processor`. After the command line is
+read, :func:`process_pipeline` loads the input and connects the processors.
+"""
+
 from collections.abc import Iterable
 from typing import TextIO
 
@@ -61,14 +67,14 @@ def seqs_prior_alignment_callback(ctx: click.Context, param: click.Option, value
     '--input-alignment',
     type=click.File('r'),
     required=True,
-    help=('Input alignment file. Support formats: {}'.format(', '.join(INPUT_FORMAT))),
+    help=('Input alignment file. Formats: {}'.format(', '.join(INPUT_FORMAT))),
 )
 @click.option(
     '-p',
     '--seqs-prior-alignment',
     type=click.File('r'),
     callback=seqs_prior_alignment_callback,
-    help=("FASTA sequence file prior alignment; required by 'PAF' alignment format"),
+    help=("FASTA file with the sequences before the alignment; required by the format 'PAF'"),
 )
 @click.option('-o', '--output', type=click.File('w'), required=True, help='Output file')
 @click.option(
@@ -77,7 +83,7 @@ def seqs_prior_alignment_callback(ctx: click.Context, param: click.Option, value
     required=True,
     is_eager=True,
     type=click.Choice(INPUT_FORMAT, case_sensitive=False),
-    help='Input/output alignment file format',
+    help='Format of the input file',
 )
 @click.option(
     '-r',
@@ -86,24 +92,23 @@ def seqs_prior_alignment_callback(ctx: click.Context, param: click.Option, value
     required=True,
     callback=reference_callback,
     help=(
-        'Header/FASTA file of the reference sequence. Will '
-        'use the first sequence as reference if not specified. '
-        'A file must be specified when -f/--alignment-format '
-        "is not 'MSA'"
+        'FASTA file, of which the first sequence is the reference. '
+        "With -f/--alignment-format 'MSA', the reference is the row with the name of "
+        'that sequence, and the name can also be given itself'
     ),
 )
 @click.option(
     '-n/-a',
     '--nucleotides/--amino-acids',
     default=True,
-    help='The input sequences are nucleotides or amino acids',
+    help='The input sequences are nucleotides or amino acids; amino acids are not supported yet',
 )
 @click.option('-V/-q', '--verbose/--quiet', default=True, help='Verbose/quiet output')
 @click.option('--enable-profile/--disable-profile', default=False, help='Enable cProfile')
 @click.option(
     '--minimap2-opts',
     type=str,
-    help=('Options to be passed to minimap2 command (when -f is MINIMAP2)'),
+    help=('More options for minimap2 (when -f is MINIMAP2)'),
 )
 def cli(
     input_alignment: TextIO,
@@ -116,12 +121,24 @@ def cli(
     enable_profile: bool,
     minimap2_opts: str,
 ) -> None:
+    """Refine an alignment.
+
+    COMMANDs are applied in the order given. The last one must be an output command
+    (save-...), and all others must not.
+    """
     pass
 
 
 def call_processors(
     processors: list[Processor], iterator: Iterable[RefSeqPair], messages: list[Message]
 ) -> Iterable[str]:
+    """Connect the processors, each to the result of the one before.
+
+    :param processors: intermediate processors, and an output processor at the end
+    :param iterator: pairs of the reference and a sequence aligned to it
+    :param messages: warnings about the sequences, which the output may include
+    :returns: pieces of the output text
+    """
     processor: Processor[Iterable[RefSeqPair]]
     for processor in processors[:-1]:
         iterator = processor(iterator, messages)
@@ -130,6 +147,11 @@ def call_processors(
 
 
 def check_processors(processors: list[Processor]) -> None:
+    """Check that the last processor, and no other, is an output command.
+
+    :param processors: processors in the order of the command line
+    :raises click.ClickException: if there is none, or if the order is wrong
+    """
     if not processors:
         raise click.ClickException('No processor is specified')
     last_processor: Processor = processors[-1]
@@ -158,6 +180,20 @@ def process_pipeline(
     enable_profile: bool,
     minimap2_opts: str,
 ) -> None:
+    """Load the input, run the processors, and write the output.
+
+    :param processors: what the subcommands returned
+    :param input_alignment: file of ``-i``
+    :param seqs_prior_alignment: file of ``-p``, only for PAF
+    :param output: file of ``-o``
+    :param alignment_format: one of ``INPUT_FORMAT``
+    :param reference: FASTA file, or for an MSA the name of a row
+    :param nucleotides: must be true, amino acids are not supported yet
+    :param verbose: print the number of reads (SAM only)
+    :param enable_profile: print the profile of the run
+    :param minimap2_opts: more options for minimap2, separated by spaces
+    :raises click.ClickException: if options do not fit together
+    """
     seqtype: type[NAPosition] = NAPosition
     iterator: Iterable[RefSeqPair]
     check_processors(processors)

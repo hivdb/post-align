@@ -34,10 +34,16 @@ All commands use `uv run` internally. Run them via `make`:
 | `make coverage`        | Test coverage of Python and Rust, fails below 90% |
 | `make lint`            | Run `ruff check` + `mypy`                        |
 | `make format`          | Run `ruff format` + `ruff check --fix`           |
+| `make docs`            | Build the documentation (Sphinx), fails on warnings |
 | `make build-rust`      | Build the Rust extension (after changes in `rust_ext`) |
 | `make clean`           | Remove build artifacts, `.so`, `__pycache__`, etc|
 
 Every maintenance script must have a target in the `Makefile`.
+
+## Documentation
+
+- `docs/` is in reStructuredText, built with Sphinx and published on GitHub Pages. Update it with every change that users see, and describe the change in `CHANGELOG.md`.
+- Everything in `postalign/` has a docstring (ruff `D1`), with field lists for parameters: `:param x:`, `:returns:`, `:raises:`.
 
 ## Testing
 

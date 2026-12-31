@@ -21,12 +21,15 @@ format:  ## Run ruff format
 	uv run ruff format postalign/ tests/
 	uv run ruff check --fix postalign/ tests/
 
+docs:  ## Build the documentation in docs/_build/html
+	uv run --python 3.13 --group docs python -m sphinx -W --keep-going -E -b html docs docs/_build/html
+
 build-rust:  ## Build the Rust extension
 	uv sync --reinstall-package post-align
 
 clean:  ## Remove build artifacts, .so, __pycache__, etc.
 	find . -not -path './.venv/*' -type d -name __pycache__ -exec rm -rf {} + 2>/dev/null || true
 	find . -not -path './.venv/*' -type f -name '*.so' -delete 2>/dev/null || true
-	rm -rf build/ dist/ *.egg-info .pytest_cache .mypy_cache
+	rm -rf docs/_build build/ dist/ *.egg-info .pytest_cache .mypy_cache
 
-.PHONY: help install-dev test coverage lint format build-rust clean
+.PHONY: help install-dev test coverage lint format docs build-rust clean

@@ -21,17 +21,14 @@ def codon_align(
 ) -> RefSeqPair:
     """Perform codon-aware gap realignment via the Rust backend.
 
-    Args:
-        refseq: Reference ``Sequence`` object.
-        seq: Target ``Sequence`` object.
-        min_gap_distance: Merge gaps within this NA distance.
-        window_size: Flanking codons used during gap search.
-        gap_placement_score: ``{gap_type: {(pos, size): score}}`` map.
-        ref_start: First reference position (1-based, inclusive).
-        ref_end: Last reference position (1-based, inclusive).
-
-    Returns:
-        Updated ``(refseq, seq)`` pair with codon-aligned gaps.
+    :param refseq: Reference ``Sequence`` object.
+    :param seq: Target ``Sequence`` object.
+    :param min_gap_distance: Merge gaps within this NA distance.
+    :param window_size: Flanking codons used during gap search.
+    :param gap_placement_score: ``{gap_type: {(pos, size): score}}`` map.
+    :param ref_start: First reference position (1-based, inclusive).
+    :param ref_end: Last reference position (1-based, inclusive).
+    :returns: Updated ``(refseq, seq)`` pair with codon-aligned gaps.
     """
     result = postalign_rs.codon_align(
         refseq.nas,

@@ -2,7 +2,33 @@
 
 ## 0.3.1
 
+Input files of other programs than minimap2 were hardly tested before. Now the output of
+9 aligners and 3 programs for multiple alignments is part of the tests.
+
+### Added
+
+- Documentation on <https://hivdb.github.io/post-align/>.
+
+### Fixed
+
+- `-f PAF` works with files of real programs: sequences are found by name, not only by
+  number, `=` and `X` in the CIGAR count as aligned, and alignments to other
+  references are ignored. A file without CIGAR (`cg` tag), or one that does not fit the
+  sequences, gives a clear message.
+- `-f MSA`: columns where both sequences have a gap no longer give false insertions in
+  `save-json`. Rows of different length and empty files give a message, instead of a wrong
+  result.
+- `-f MINIMAP2`: gaps in the sequences are removed before the alignment. They were kept by
+  mistake, which changed some alignments. If minimap2 is not installed, the message says so.
+- `-f SAM`: if the file has several references, only reads of the one given with `-r` are
+  aligned and counted. All were taken for reads of it before.
+- `save-codfreq` no longer counts secondary alignments (such as of `bowtie2 -k`), which are the
+  same read again.
+- `save-json`: `Name` is the complete header line again for `-f MSA` and `-f PAF`.
+
 ### Changed
+
+- All dependencies of the Rust module are up to date.
 
 - Cython is gone: it is no longer a dependency, and the optional `make build-ext` that
   compiled the Python code is removed. The work is done in Rust since 0.2.0, and the

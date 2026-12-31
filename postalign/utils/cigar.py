@@ -1,3 +1,5 @@
+"""CIGAR texts of pairwise alignments."""
+
 import re
 
 from ..models import NAPositionList
@@ -32,12 +34,27 @@ def _get_alignment(
 
 
 class CIGAR:
+    """An alignment, given by where it begins and by its operations.
+
+    :ivar ref_start: number of reference positions before the alignment
+    :ivar seq_start: number of bases before the alignment
+    :ivar cigar_string: the text, such as ``40M3D77M``
+    :ivar cigar_tuple: size and letter of each operation
+    """
+
     ref_start: int
     seq_start: int
     cigar_string: str
     cigar_tuple: list[tuple[int, str]]
 
     def __init__(self: 'CIGAR', ref_start: int, seq_start: int, cigar_string: str) -> None:
+        """Read a CIGAR text.
+
+        :param ref_start: number of reference positions before the alignment
+        :param seq_start: number of bases before the alignment
+        :param cigar_string: operations ``M``, ``=``, ``X``, ``I``, ``D`` and ``N``
+        :raises ValueError: if there are other operations
+        """
         self.ref_start = ref_start
         self.seq_start = seq_start
         self.cigar_string = cigar_string
@@ -46,9 +63,15 @@ class CIGAR:
         self.cigar_tuple = [(int(num), op) for num, op in CIGAR_PATTERN.findall(cigar_string)]
 
     def get_cigar_string(self: 'CIGAR') -> str:
+        """Return the CIGAR text."""
         return self.cigar_string
 
     def shrink_by_ref(self: 'CIGAR', keep_size: int) -> 'CIGAR':
+        """Shorten the alignment at its end.
+
+        :param keep_size: number of reference positions to keep
+        :returns: the shorter alignment
+        """
         new_string: str
         new_tuple: list[tuple[int, str]] = []
         remain_size: int = keep_size
@@ -67,7 +90,15 @@ class CIGAR:
     def get_alignment(
         self: 'CIGAR', refseq: NAPositionList, seq: NAPositionList
     ) -> tuple[NAPositionList, NAPositionList]:
+        """Put the gaps into both sequences.
+
+        :param refseq: the whole reference
+        :param seq: the whole sequence
+        :returns: the aligned parts of both, of the same length
+        :raises ValueError: if the alignment is longer than the sequences
+        """
         return _get_alignment(self, refseq, seq)
 
     def __repr__(self: 'CIGAR') -> str:
+        """Text for debugging."""
         return f'<CIGAR {self.cigar_string!r} ref_start={self.ref_start!r} seq_start={self.seq_start!r}>'

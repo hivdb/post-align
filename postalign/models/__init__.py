@@ -1,3 +1,5 @@
+"""Data model: positions, sequences, their history, and messages."""
+
 from .aa_position import AAPosition
 from .message import Message, MessageLevel
 from .na_position import NAPosition, NAPositionList

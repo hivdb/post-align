@@ -71,13 +71,10 @@ def extend_codons_until_gap(
 ) -> tuple[list[list[NAPosition]], list[list[NAPosition]], int]:
     """Extend codon lists in *direction* until a gap is encountered.
 
-    Args:
-        ref_codons: Reference codon lists to extend from.
-        seq_codons: Sequence codon lists to extend from.
-        direction: ``LEFT`` or ``RIGHT``.
-
-    Returns:
-        A 3-tuple ``(ref_codons, seq_codons, count)`` where *count* is
+    :param ref_codons: Reference codon lists to extend from.
+    :param seq_codons: Sequence codon lists to extend from.
+    :param direction: ``LEFT`` or ``RIGHT``.
+    :returns: A 3-tuple ``(ref_codons, seq_codons, count)`` where *count* is
         the number of gap-free codons that were included.
     """
     if direction == LEFT:
@@ -216,14 +213,11 @@ def calc_match_score_precomputed(
     Re-uses *other_aas* (precomputed amino-acid translations of the
     other side) to avoid redundant ``translate_codons`` calls.
 
-    Args:
-        mynas: Candidate gap-inserted positions.
-        othernas: The other (fixed) side positions.
-        other_aas: Precomputed amino-acid list for *othernas*.
-        base_score: Starting score (typically ``-gaplen``).
-
-    Returns:
-        The total alignment score for this candidate placement.
+    :param mynas: Candidate gap-inserted positions.
+    :param othernas: The other (fixed) side positions.
+    :param other_aas: Precomputed amino-acid list for *othernas*.
+    :param base_score: Starting score (typically ``-gaplen``).
+    :returns: The total alignment score for this candidate placement.
     """
     myna: NAPosition
     otherna: NAPosition
@@ -262,17 +256,14 @@ def find_best_matches(
     2. Original gap position preserved.
     3. Leftmost index (``-idx``).
 
-    Args:
-        mynas: The side that contains the gap.
-        othernas: The other (fixed) side.
-        bp1_indices: Indices at reading-frame codon boundaries.
-        gap_type: ``REFGAP`` or ``SEQGAP``.
-        gap_placement_score: ``{(napos, gaplen): score}`` bonus map.
-        is_start: Whether this window touches the sequence start.
-        is_end: Whether this window touches the sequence end.
-
-    Returns:
-        The re-ordered *mynas* with the gap at the best position.
+    :param mynas: The side that contains the gap.
+    :param othernas: The other (fixed) side.
+    :param bp1_indices: Indices at reading-frame codon boundaries.
+    :param gap_type: ``REFGAP`` or ``SEQGAP``.
+    :param gap_placement_score: ``{(napos, gaplen): score}`` bonus map.
+    :param is_start: Whether this window touches the sequence start.
+    :param is_end: Whether this window touches the sequence end.
+    :returns: The re-ordered *mynas* with the gap at the best position.
     """
     idx: int
     score: tuple[float, int, int]
@@ -335,16 +326,13 @@ def paired_find_best_matches(
     reference, then calls ``find_best_matches`` on whichever side
     carries the gap.
 
-    Args:
-        refnas: Reference positions (may contain gaps if REFGAP).
-        seqnas: Sequence positions (may contain gaps if SEQGAP).
-        gap_type: ``REFGAP`` or ``SEQGAP``.
-        gap_placement_score: Full ``{gap_type: {(pos, len): score}}`` map.
-        is_seq_start: True if window touches sequence start.
-        is_seq_end: True if window touches sequence end.
-
-    Returns:
-        Updated ``(refnas, seqnas)`` with the gap repositioned.
+    :param refnas: Reference positions (may contain gaps if REFGAP).
+    :param seqnas: Sequence positions (may contain gaps if SEQGAP).
+    :param gap_type: ``REFGAP`` or ``SEQGAP``.
+    :param gap_placement_score: Full ``{gap_type: {(pos, len): score}}`` map.
+    :param is_seq_start: True if window touches sequence start.
+    :param is_seq_end: True if window touches sequence end.
+    :returns: Updated ``(refnas, seqnas)`` with the gap repositioned.
     """
     idx: int
     na: NAPosition
@@ -543,17 +531,14 @@ def realign_gaps(
     This is the main internal entry point that chains gap gathering,
     codon grouping, gap placement adjustment, and codon-end gap movement.
 
-    Args:
-        refnas: Reference NA positions for the active window.
-        seqnas: Sequence NA positions for the active window.
-        min_gap_distance: Maximum NA distance for gap merging.
-        window_size: Number of flanking codons to consider.
-        gap_placement_score: Bonus/penalty map.
-        is_seq_start: True if the window starts at sequence start.
-        is_seq_end: True if the window ends at sequence end.
-
-    Returns:
-        Updated ``(refnas, seqnas)`` with gaps optimally placed.
+    :param refnas: Reference NA positions for the active window.
+    :param seqnas: Sequence NA positions for the active window.
+    :param min_gap_distance: Maximum NA distance for gap merging.
+    :param window_size: Number of flanking codons to consider.
+    :param gap_placement_score: Bonus/penalty map.
+    :param is_seq_start: True if the window starts at sequence start.
+    :param is_seq_end: True if the window ends at sequence end.
+    :returns: Updated ``(refnas, seqnas)`` with gaps optimally placed.
     """
     refcodons: list[list[NAPosition]]
     seqcodons: list[list[NAPosition]]
@@ -591,17 +576,14 @@ def codon_align(
     *ref_end*, checks for gaps, and delegates to ``realign_gaps`` for
     the actual optimisation.
 
-    Args:
-        refseq: Reference ``Sequence`` object.
-        seq: Target ``Sequence`` object.
-        min_gap_distance: Merge gaps within this NA distance.
-        window_size: Flanking codons used during gap search.
-        gap_placement_score: ``{gap_type: {(pos, size): score}}`` map.
-        ref_start: First reference position (1-based, inclusive).
-        ref_end: Last reference position (1-based, inclusive).
-
-    Returns:
-        Updated ``(refseq, seq)`` pair with codon-aligned gaps.
+    :param refseq: Reference ``Sequence`` object.
+    :param seq: Target ``Sequence`` object.
+    :param min_gap_distance: Merge gaps within this NA distance.
+    :param window_size: Flanking codons used during gap search.
+    :param gap_placement_score: ``{gap_type: {(pos, size): score}}`` map.
+    :param ref_start: First reference position (1-based, inclusive).
+    :param ref_end: Last reference position (1-based, inclusive).
+    :returns: Updated ``(refseq, seq)`` pair with codon-aligned gaps.
     """
     refnas: list[NAPosition] = list(refseq.seqtext)
     seqnas: list[NAPosition] = list(seq.seqtext)
@@ -677,14 +659,9 @@ def parse_gap_placement_score(value: str) -> dict[int, dict[tuple[int, int], int
 
     Each token has the form ``<pos>[/<size>](ins|del):<score>``.
 
-    Args:
-        value: Raw score string, e.g. ``"204ins:-5,2041/12del:10"``.
-
-    Returns:
-        ``{REFGAP: {(pos, size): score}, SEQGAP: {…}}``.
-
-    Raises:
-        ValueError: If any token does not match the expected pattern.
+    :param value: Raw score string, e.g. ``"204ins:-5,2041/12del:10"``.
+    :returns: ``{REFGAP: {(pos, size): score}, SEQGAP: {…}}``.
+    :raises ValueError: If any token does not match the expected pattern.
     """
     pos_size: str
     gap_type: str

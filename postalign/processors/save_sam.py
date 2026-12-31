@@ -37,6 +37,16 @@ def make_sam_processor(
     compare_reads: bool,
     codfreq: tuple[list[Region], list[Region]] | None = None,
 ) -> SamProcessor:
+    """Create an output processor that only holds the options, as Rust does the work.
+
+    :param command_name: name of the subcommand
+    :param threads: number of threads, 0 for all CPU cores
+    :param keep_frameshifts: leave gaps that are not whole codons in place
+    :param compare_reads: align the reads to the haplotypes of the sample
+    :param codfreq: genes and untranslated regions to count, or ``None`` to write SAM
+    :returns: the processor
+    """
+
     @output_processor(command_name)
     def processor(iterator: Iterable[RefSeqPair], messages: list[Message]) -> Iterable[str]:
         raise click.ClickException(f"{command_name} only works with -f/--alignment-format 'SAM'")

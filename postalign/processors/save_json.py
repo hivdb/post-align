@@ -1,3 +1,5 @@
+"""``save-json``: write the codons, mutations and frameshifts of each gene."""
+
 from collections.abc import Iterable
 
 import click
@@ -13,6 +15,14 @@ from ..processor import Processor, output_processor
 def gene_range_tuples_callback(
     ctx: click.Context, param: str, value: tuple[str]
 ) -> list[tuple[str, list[tuple[int, int]]]]:
+    """Read the genes and their ranges from the arguments.
+
+    :param ctx: context of the command
+    :param param: the argument
+    :param value: names, each followed by the first and last position of every range
+    :returns: names and ranges
+    :raises click.ClickException: if a position is missing, or if a range is too short
+    """
     one: str
     tuples: list[tuple[str, list[tuple[int, int]]]] = []
     cur_gene: str = ''

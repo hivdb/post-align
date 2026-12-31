@@ -1,3 +1,5 @@
+"""Sequences that are not aligned yet, aligned with minimap2."""
+
 from collections.abc import Iterable
 from io import StringIO
 from pathlib import Path
@@ -22,6 +24,19 @@ def load(
     *,
     minimap2_execute: list[str] | None = None,
 ) -> Iterable[RefSeqPair]:
+    """Align sequences with minimap2, and read the result.
+
+    minimap2 gets the number of each sequence as its name, so the original header line becomes
+    the description of the sequence.
+
+    :param fastafp: FASTA file with the sequences; gaps are removed
+    :param reference: FASTA file, of which the first sequence is the reference
+    :param seqtype: type of the positions, ``NAPosition``
+    :param messages: list to add warnings to
+    :param minimap2_execute: the program and its options
+    :returns: pairs of the reference and a sequence, see :func:`postalign.parsers.paf.load`
+    :raises click.ClickException: if minimap2 is missing, fails, or takes more than 5 minutes
+    """
     dirname: str
     mm2_cmd: list[str] = ['minimap2'] if minimap2_execute is None else list(minimap2_execute)
     with TemporaryDirectory(prefix='postalign-minimap2-') as dirname:
