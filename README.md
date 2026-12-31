@@ -71,6 +71,38 @@ samtools view -h sample.bam | \
 - `POS` can change, so sort the output again before indexing.
 - All alignments must be to the one reference sequence given with `-r`.
 
+### Count the codons of NGS short reads
+
+`save-codfreq` takes the place of `save-sam` if you want a table of codons, in the
+CodFreq format that HIVDB reads:
+
+```bash
+samtools view -h sample.bam | \
+  postalign -f SAM -i - -o sample.codfreq -r reference.fasta \
+    codon-alignment --min-gap-distance=15 2253 2549 \
+    save-codfreq --keep-frameshifts --compare-reads \
+      --gene PR:2253-2549 --untranslated pre-gag:1-789
+```
+
+```
+# --- untranslated regions begin ---
+# pre-gag 1..789: TGGAAGGGCTAATTTACTCC...
+# --- untranslated regions end ---
+gene,position,total,codon,count,total_quality_score
+PR,1,1234,CCT,1230,44280
+```
+
+- `--gene NAME:START-END` can be given more than once, and can have several ranges, such
+  as `tat:5831-6046,8380-8466`. A read counts for the codons that it covers completely.
+  A codon includes the bases inserted after it, and `-` for each deleted base.
+- `total_quality_score` is the sum of the mean qualities of the codon in each read.
+- The `codon-alignment` steps align the reads, and then also the most frequent codons of
+  each gene: a frameshift that most reads have is merged with others nearby, as in a
+  complete sequence.
+- If genes overlap in different reading frames, run the command once for each of them.
+- `--untranslated NAME:START-END` writes a consensus sequence: `N` where no read is
+  aligned, `-` for a deletion, and insertions that more than half of the reads have.
+
 ## Performance
 
 Measured on a 4-core cloud machine; "before" is the release used in

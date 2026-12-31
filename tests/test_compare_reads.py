@@ -3,6 +3,7 @@
 The expected alignments are written by hand.
 """
 
+import random
 import re
 from pathlib import Path
 
@@ -204,6 +205,23 @@ def test_next_deletion(tmp_path: Path) -> None:
     full = (1, f'{POS}M6I18M6D39M', seq)
     # 45 bases after the insertion are needed to learn from a read
     assert realign(tmp_path, [full, full, (1, f'{POS}M42S', seq[: POS + 42])])[-1] == (1, f'{POS}M6I18M6D18M')
+
+
+@pytest.mark.parametrize(('deleted', 'normal'), [(2, 100), (20, 100), (100, 100)])
+def test_long_deletion_that_few_reads_span(tmp_path: Path, deleted: int, normal: int) -> None:
+    """Reads inside a long deletion do not have it, also if they are too short to show both ends"""
+    ref = ''.join(random.Random(1).choices('ACGT', k=600))
+    reads: list[Read] = [(163, '78M129D72M', ref[162:240] + ref[369:441])] * deleted
+    # amplicon that starts or ends inside the deletion, and reads from everywhere
+    reads += [(292, '150M', ref[291:441]), (170, '150M', ref[169:319])] * normal
+    assert realign(tmp_path, reads, ref=ref) == [read[:2] for read in reads]
+
+    everywhere: list[Read] = [(pos, '120M', ref[pos - 1 : pos + 119]) for pos in [*range(1, 200), *range(292, 480)]]
+    # one or two bases inside the deletion do not show if a read has it
+    clipped = {} if deleted < 10 else {122: (122, '119M1S'), 368: (370, '2S118M'), 369: (370, '1S119M')}
+    for others in ([*reads, *everywhere], reads[:deleted] + everywhere):
+        expected = [clipped.get(pos, (pos, cigar)) for pos, cigar, _ in others]
+        assert realign(tmp_path, others, ref=ref) == expected
 
 
 @pytest.mark.parametrize('platform', read_sets.PLATFORMS)

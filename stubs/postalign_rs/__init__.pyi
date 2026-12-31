@@ -11,7 +11,6 @@ _T = TypeVar('_T')
 # NAPosition
 # ---------------------------------------------------------------------------
 
-
 class NAPosition(Generic[_T]):
     notation: int
     pos: int
@@ -46,13 +45,9 @@ class NAPosition(Generic[_T]):
     @staticmethod
     def max_pos(nas: list[NAPosition[_T]]) -> int: ...
     @staticmethod
-    def min_nongap_index(
-        nas: list[NAPosition[_T]], start: int = -1, stop: int = -1
-    ) -> int: ...
+    def min_nongap_index(nas: list[NAPosition[_T]], start: int = -1, stop: int = -1) -> int: ...
     @staticmethod
-    def max_nongap_index(
-        nas: list[NAPosition[_T]], start: int = -1, stop: int = -1
-    ) -> int: ...
+    def max_nongap_index(nas: list[NAPosition[_T]], start: int = -1, stop: int = -1) -> int: ...
     @staticmethod
     def set_flag(nas: list[NAPosition[_T]], flag: int) -> None: ...
     @staticmethod
@@ -81,21 +76,17 @@ class NAPosition(Generic[_T]):
         include_boundary_gaps: bool = False,
     ) -> tuple[int, int]: ...
 
-
 # ---------------------------------------------------------------------------
 # NAPositionListIter
 # ---------------------------------------------------------------------------
-
 
 class NAPositionListIter:
     def __iter__(self) -> NAPositionListIter: ...
     def __next__(self) -> NAPosition[None]: ...
 
-
 # ---------------------------------------------------------------------------
 # NAPositionList
 # ---------------------------------------------------------------------------
-
 
 class NAPositionList:
     def __init__(self) -> None: ...
@@ -136,7 +127,6 @@ class NAPositionList:
     def all_have_flag(self, flag: int) -> bool: ...
     def as_bytes(self) -> bytes: ...
     def as_str(self) -> str: ...
-
     def positions(self) -> list[int]: ...
     def invalid_notations(self, valid: bytes) -> bytes: ...
     def without(self, notations: bytes) -> NAPositionList: ...
@@ -162,11 +152,9 @@ class NAPositionList:
         include_boundary_gaps: bool = False,
     ) -> tuple[int, int]: ...
 
-
 # ---------------------------------------------------------------------------
 # AAPosition
 # ---------------------------------------------------------------------------
-
 
 class AAPosition(Generic[_T]):
     notation: int
@@ -183,7 +171,6 @@ class AAPosition(Generic[_T]):
         payload: _T | None = None,
     ) -> None: ...
     def __copy__(self) -> AAPosition[_T]: ...
-
     @classmethod
     def init_gaps(cls, gaplen: int) -> list[AAPosition[None]]: ...
     @classmethod
@@ -193,11 +180,9 @@ class AAPosition(Generic[_T]):
         seq_payload: list[_T] | None = None,
     ) -> list[AAPosition[_T]]: ...
 
-
 # ---------------------------------------------------------------------------
 # Module-level functions
 # ---------------------------------------------------------------------------
-
 
 def enumerate_seq_pos(seq_text: bytes) -> list[int]: ...
 def codon_align(
@@ -217,6 +202,7 @@ def codon_align_sam(
     threads: int,
     keep_frameshifts: bool,
     compare_reads: bool,
+    codfreq: tuple[list[tuple[str, list[tuple[int, int]]]], list[tuple[str, list[tuple[int, int]]]]] | None,
 ) -> tuple[int, int, int]: ...
 def gene_reports_json(
     refnas: NAPositionList,

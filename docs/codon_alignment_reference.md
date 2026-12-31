@@ -96,7 +96,7 @@ Identical signature and return type.  Passes the `NAPositionList` objects to
 | Function | Description |
 |----------|-------------|
 | `codon_align(refnas, seqnas, min_gap_distance, window_size, gps, ref_start, ref_end)` | Codon-align one pair.  Returns the new pair, or `None` if nothing changes. |
-| `codon_align_sam(input_fd, output_fd, refseq, steps, threads, keep_frameshifts)` | Codon-align every read of a SAM stream, in parallel and in the input order.  `steps` are the options of the `codon-alignment` commands; `keep_frameshifts` is `save-sam --keep-frameshifts`. |
+| `codon_align_sam(input_fd, output_fd, refseq, steps, threads, keep_frameshifts, compare_reads, codfreq)` | Codon-align every read of a SAM stream, in parallel and in the input order.  `steps` are the options of the `codon-alignment` commands; `keep_frameshifts` and `compare_reads` are options of `save-sam`.  `codfreq` has the genes and untranslated regions of `save-codfreq`, or is `None` to write SAM. |
 | `gene_reports_json(refnas, seqnas, genes, trim_flag)` | The `GeneReports` value of one `save-json` record. |
 
 Types are declared in `stubs/postalign_rs/__init__.pyi`.
@@ -110,6 +110,7 @@ Types are declared in `stubs/postalign_rs/__init__.pyi`.
 | `core.rs` | The algorithm, free of Python types: `codon_align`.  The only implementation, used for complete sequences and for short reads. |
 | `scoring.rs` | Compile-time IUPAC and BLOSUM62 tables, and scores of (ambiguous) codons. |
 | `reads.rs` | SAM records: build the pair from POS/CIGAR/SEQ, align, write POS/CIGAR/NM back. |
+| `counting.rs` | The CodFreq file of `save-codfreq`: codons of genes, consensus of untranslated regions. |
 | `report.rs` | JSON gene reports. |
 | `position.rs` | `NAPosition`, `NAPositionList`, `AAPosition`. |
 
