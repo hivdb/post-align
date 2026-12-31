@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.2
+
+### Added
+
+- `--fix-misassembly` repairs sequences that were joined in a wrong way, with `-f MINIMAP2`: parts
+  that are reverse complements, and parts in the wrong order. It is off by default. `Messages` of
+  `save-json` says what was changed, and has the parts in a new field, `parts`.
+
 ## 0.3.1
 
 Input files of other programs than minimap2 were hardly tested before. Now the output of

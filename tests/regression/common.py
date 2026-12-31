@@ -109,3 +109,18 @@ def run_pipeline(case):
             args += ['-p', str(paths['sequences'])]
         cli([*args, *STEPS[steps]], standalone_mode=False)
         return output.read_text()
+
+
+def run_misassembled(fasta: str, reference: Path, minimap2_opts: str) -> list[dict]:
+    """The command of Sierra for HIV-1 with ``--fix-misassembly``"""
+    with tempfile.TemporaryDirectory() as folder:
+        source, target = Path(folder) / 'input.fa', Path(folder) / 'output.json'
+        source.write_text(fasta)
+        files = ['-i', str(source), '-r', str(reference), '-o', str(target)]
+        options = ['-f', 'MINIMAP2', '--minimap2-opts', minimap2_opts, '--fix-misassembly']
+        genes = ['save-json', 'PR', '2253', '2549', 'RT', '2550', '4229', 'IN', '4230', '5093']
+        cli(
+            [*files, *options, 'codon-alignment', '--min-gap-distance=15', '2088', '5096', *genes],
+            standalone_mode=False,
+        )
+        return json.loads(target.read_text())

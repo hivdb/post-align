@@ -83,6 +83,8 @@ FASTA output
   ``--no-modifiers`` leaves it out.
 - With the format ``MINIMAP2``, the names are the numbers of the sequences in the input.
 
+.. _json-output:
+
 JSON output
 -----------
 
@@ -107,4 +109,7 @@ each sequence:
    ``FrameShifts``
       Insertions and deletions that are not whole codons.
 ``Messages``
-   Warnings, for example about parts that were aligned twice.
+   Warnings, for example about parts that were aligned twice. If ``--fix-misassembly`` repaired the
+   sequence, one message has ``parts``: all parts in their new order, each with ``start`` and ``end``
+   in the original sequence (from 1, gaps not counted), and ``reverse`` if it was replaced by its
+   reverse complement.

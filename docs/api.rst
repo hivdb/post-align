@@ -30,6 +30,8 @@ Parsers
 
 .. automodule:: postalign.parsers.minimap2
 
+.. automodule:: postalign.parsers.misassembly
+
 Processors
 ----------
 

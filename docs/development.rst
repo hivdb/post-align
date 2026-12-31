@@ -50,6 +50,9 @@ Tests
    ``tests/regression/aligner_sets.py`` for how they were made.
 ``tests/test_keep_frameshifts.py``, ``tests/test_compare_reads.py``, ``tests/test_save_codfreq.py``
    Reads of several sequencing platforms, and handmade cases.
+``tests/parsers/test_misassembly.py``
+   HIV-1 sequences that were joined in a wrong way on purpose. ``tests/regression/misassembled.py``
+   makes them and stores the output of minimap2.
 ``tests/test_hypothesis.py``
    Properties that hold for any sequence.
 
