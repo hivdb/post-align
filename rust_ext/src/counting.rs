@@ -7,7 +7,7 @@ use std::io::{self, Write};
 use memchr::memchr_iter;
 
 use crate::core::{self, Na, Params, PlacementScore};
-use crate::reads::{parse_record, Record};
+use crate::reads::{parse_flag, parse_record, Record, Reference, SECONDARY};
 use crate::scoring::{is_gap, GAP};
 
 /// A name and its ranges in the reference, 1-based and inclusive. Several ranges
@@ -85,17 +85,18 @@ fn list_bases(record: &Record, bases: &mut Vec<Base>) -> Option<()> {
     Some(())
 }
 
-/// Call `count` for the bases of every read of a SAM text.
-fn for_each_read(text: &[u8], mut count: impl FnMut(&[Base])) {
+/// Call `count` for the bases of every read of a SAM text. A secondary alignment is the
+/// same read again, so it does not count.
+fn for_each_read(text: &[u8], reference: Reference, mut count: impl FnMut(&[Base])) {
     let mut bases = Vec::new();
     let mut begin = 0;
     for end in memchr_iter(b'\n', text).chain([text.len()]) {
         let line = &text[begin..end];
         begin = (end + 1).min(text.len());
-        if line.first().is_none_or(|&b| b == b'@') {
+        if line.first().is_none_or(|&b| b == b'@') || !reference.has_read(line) {
             continue;
         }
-        if let Some(record) = parse_record(line, |_| true) {
+        if let Some(record) = parse_record(line, |_| true).filter(|r| parse_flag(r.fields[1]) & SECONDARY == 0) {
             if list_bases(&record, &mut bases).is_some() {
                 count(&bases);
             }
@@ -428,8 +429,8 @@ impl<'a> CodFreq<'a> {
     }
 
     /// Count the reads of a SAM text.
-    pub fn count(&mut self, text: &[u8]) {
-        for_each_read(text, |bases| {
+    pub fn count(&mut self, text: &[u8], reference: Reference) {
+        for_each_read(text, reference, |bases| {
             self.codons.add(bases);
             self.bases.add(bases);
         });

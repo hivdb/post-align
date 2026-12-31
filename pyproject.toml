@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=77", "cython>=3.0", "setuptools-rust>=1.11"]
+requires = ["setuptools>=77", "setuptools-rust>=1.11"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -34,11 +34,12 @@ dependencies = [
     "more-itertools>=10.0.0",
     "orjson>=3.10.0",
     "pafpy>=0.2.0",
-    "cython>=3.0",
 ]
 
 [project.urls]
 Homepage = "https://github.com/hivdb/post-align"
+Documentation = "https://hivdb.github.io/post-align/"
+Changelog = "https://github.com/hivdb/post-align/blob/master/CHANGELOG.md"
 
 [project.scripts]
 postalign = "postalign.entry:cli"
@@ -46,25 +47,29 @@ postalign = "postalign.entry:cli"
 [dependency-groups]
 dev = [
     "hypothesis",
-    "matplotlib",
     "mypy",
     "pytest",
-    "pytest-benchmark",
     "pytest-cov",
     "ruff",
-    "setuptools>=77",
-    "types-setuptools",
+]
+docs = [
+    "furo",
+    "sphinx>=9",
+    "sphinx-click",
 ]
 
 # compile the Rust extension again when one of these files changes
 [tool.uv]
 cache-keys = [
     {file = "pyproject.toml"},
-    {file = "setup.py"},
     {file = "postalign/version.py"},
     {file = "rust_ext/Cargo.*"},
     {file = "rust_ext/src/*.rs"},
 ]
+
+# Sphinx 9 needs a newer Python than post-align
+[tool.uv.dependency-groups]
+docs = {requires-python = ">=3.13"}
 
 [tool.setuptools.dynamic]
 version = {attr = "postalign.version.VERSION"}
@@ -117,10 +122,14 @@ select = [
     "SIM",  # flake8-simplify
     "TCH",  # flake8-type-checking
     "RUF",  # ruff-specific rules
+    "D1",   # missing docstrings
 ]
 ignore = [
     "E501",   # line too long (handled by formatter)
 ]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["D1"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["postalign"]

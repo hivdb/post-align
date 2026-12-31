@@ -228,14 +228,84 @@ fn copy_line(line: &[u8], out: &mut Vec<u8>) {
     }
 }
 
+/// The sequence that reads are aligned to.
+#[derive(Clone, Copy)]
+pub struct Reference<'a> {
+    pub seq: &'a [u8],
+    /// Its RNAME, if the SAM file has reads of other references too.
+    pub name: Option<&'a [u8]>,
+}
+
+impl<'a> Reference<'a> {
+    /// Find the reference `name` in the header of a SAM file.
+    ///
+    /// Its name does not matter if the file has only one reference.
+    pub fn new(seq: &'a [u8], name: &'a [u8], header: &[u8]) -> Result<Self, String> {
+        let mut references = Vec::new();
+        for line in header.split(|&b| b == b'\n').filter(|line| line.starts_with(b"@SQ\t")) {
+            let line = line.strip_suffix(b"\r").unwrap_or(line);
+            let value = |key: &[u8]| line.split(|&b| b == b'\t').find_map(|field| field.strip_prefix(key));
+            references.push((value(b"SN:").unwrap_or_default(), value(b"LN:").unwrap_or_default()));
+        }
+        let text = |bytes| String::from_utf8_lossy(bytes).into_owned();
+        let found = match references[..] {
+            [] => return Ok(Reference { seq, name: None }),
+            [only] => only,
+            _ => *references.iter().find(|one| one.0 == name).ok_or_else(|| {
+                format!("The SAM file has {} references, and none of them is {:?}", references.len(), text(name))
+            })?,
+        };
+        if text(found.1).parse().is_ok_and(|size: usize| size != seq.len()) {
+            let (name, size) = (text(found.0), text(found.1));
+            return Err(format!("The reference {name:?} has {size} bases in the SAM file, but {} in the FASTA file", seq.len()));
+        }
+        Ok(Reference { seq, name: (references.len() > 1).then_some(name) })
+    }
+
+    /// Is this SAM line a read, aligned to the reference?
+    pub fn has_read(&self, line: &[u8]) -> bool {
+        let mut fields = line.splitn(4, |&b| b == b'\t').skip(1);
+        let (Some(flag), Some(name)) = (fields.next(), fields.next()) else { return false };
+        // some aligners write a position and a CIGAR for unmapped reads
+        let is_unmapped = parse_flag(flag) & UNMAPPED != 0;
+        !is_unmapped && self.name.is_none_or(|expected| expected == name)
+    }
+}
+
+const UNMAPPED: u16 = 0x4;
+pub const SECONDARY: u16 = 0x100;
+
+pub fn parse_flag(text: &[u8]) -> u16 {
+    std::str::from_utf8(text).ok().and_then(|text| text.parse().ok()).unwrap_or(0)
+}
+
+/// Read the header lines of a SAM stream.
+pub fn read_header(input: &mut impl BufRead) -> io::Result<Vec<u8>> {
+    let mut header = Vec::new();
+    while input.fill_buf()?.first() == Some(&b'@') {
+        input.read_until(b'\n', &mut header)?;
+    }
+    Ok(header)
+}
+
+/// Tell if the text after the header cannot be SAM, such as FASTA, FASTQ or a BAM file.
+///
+/// `text` is the begin of it, or empty if there are no reads.
+pub fn is_other_format(text: &[u8]) -> bool {
+    let line_end = memchr::memchr(b'\n', text);
+    let line = &text[..line_end.unwrap_or(text.len())];
+    let num_fields = line.split(|&b| b == b'\t').count();
+    text.starts_with(b"\x1f\x8b") || text.starts_with(b">") || (line_end.is_some() && !line.is_empty() && num_fields < 11)
+}
+
 /// Rewrite one SAM line (without line end) into `out`.
-fn align_line(line: &[u8], refseq: &[u8], steps: &[Params], out: &mut Vec<u8>, stats: &mut Stats) {
+fn align_line(line: &[u8], reference: Reference, steps: &[Params], out: &mut Vec<u8>, stats: &mut Stats) {
     if line.first().is_some_and(|&b| b != b'@') {
         stats.reads += 1;
         let has_gap = |cigar: &[u8]| memchr::memchr2(b'I', b'D', cigar).is_some();
-        if let Some(record) = parse_record(line, has_gap) {
+        if let Some(record) = parse_record(line, has_gap).filter(|_| reference.has_read(line)) {
             stats.gapped += 1;
-            if let Some(new) = align_read(refseq, record.pos, &record.cigar, record.fields[9], steps) {
+            if let Some(new) = align_read(reference.seq, record.pos, &record.cigar, record.fields[9], steps) {
                 stats.changed += 1;
                 return write_record(&record, &new, out);
             }
@@ -246,8 +316,8 @@ fn align_line(line: &[u8], refseq: &[u8], steps: &[Params], out: &mut Vec<u8>, s
 
 /// Read an alignment for [`gaps`](crate::gaps), with `M` for `=` and `X`. `None` if the
 /// read uses operations without meaning here or does not fit the reference.
-fn parse_alignment<'a>(line: &'a [u8], refseq: &[u8]) -> Option<Record<'a>> {
-    if line.first() == Some(&b'@') {
+fn parse_alignment<'a>(line: &'a [u8], reference: Reference) -> Option<Record<'a>> {
+    if line.first() == Some(&b'@') || !reference.has_read(line) {
         return None;
     }
     let mut record = parse_record(line, |_| true)?;
@@ -259,7 +329,7 @@ fn parse_alignment<'a>(line: &'a [u8], refseq: &[u8]) -> Option<Record<'a>> {
             _ => return None,
         }
     }
-    let is_inside = record.pos > 0 && record.pos - 1 + size(&cigar, in_ref) <= refseq.len();
+    let is_inside = record.pos > 0 && record.pos - 1 + size(&cigar, in_ref) <= reference.seq.len();
     let fits = is_inside && size(&cigar, in_read) == record.fields[9].len();
     record.cigar = cigar;
     fits.then_some(record)
@@ -331,21 +401,21 @@ fn for_each_piece<T: Send>(
 /// in order.
 pub fn align_sam<T: Send>(
     input: impl BufRead,
-    refseq: &[u8],
+    reference: Reference,
     steps: &[Params],
     compare_reads: bool,
     convert: impl Fn(Vec<u8>) -> T + Sync,
     finish: impl FnMut(T) -> io::Result<()>,
 ) -> io::Result<Stats> {
     match compare_reads {
-        true => align_sam_together(input, refseq, steps, convert, finish),
-        false => align_sam_one_by_one(input, refseq, steps, convert, finish),
+        true => align_sam_together(input, reference, steps, convert, finish),
+        false => align_sam_one_by_one(input, reference, steps, convert, finish),
     }
 }
 
 fn align_sam_one_by_one<T: Send>(
     input: impl BufRead,
-    refseq: &[u8],
+    reference: Reference,
     steps: &[Params],
     convert: impl Fn(Vec<u8>) -> T + Sync,
     mut finish: impl FnMut(T) -> io::Result<()>,
@@ -356,7 +426,7 @@ fn align_sam_one_by_one<T: Send>(
         |lines, size| {
             let mut out = Vec::with_capacity(size + 1024);
             let mut stats = Stats::default();
-            lines.for_each(|line| align_line(line, refseq, steps, &mut out, &mut stats));
+            lines.for_each(|line| align_line(line, reference, steps, &mut out, &mut stats));
             (convert(out), stats)
         },
         |(result, part)| {
@@ -397,11 +467,11 @@ fn is_aligned(gap: &Gap, steps: &[Params]) -> bool {
 }
 
 /// Write a line into `out`, aligned to the haplotypes.
-fn align_to_haplotypes(line: &[u8], refseq: &[u8], aligner: &Aligner, out: &mut Vec<u8>, stats: &mut Stats) {
-    if let Some(record) = parse_alignment(line, refseq) {
+fn align_to_haplotypes(line: &[u8], reference: Reference, aligner: &Aligner, out: &mut Vec<u8>, stats: &mut Stats) {
+    if let Some(record) = parse_alignment(line, reference) {
         let seq = record.fields[9];
         if let Some((start, cigar)) = aligner.align(record.pos - 1, &record.cigar, seq) {
-            let edit_distance = edit_distance(refseq, start, &cigar, seq);
+            let edit_distance = edit_distance(reference.seq, start, &cigar, seq);
             stats.changed += 1;
             return write_record(&record, &ReadAlignment { pos: start + 1, cigar, edit_distance }, out);
         }
@@ -413,19 +483,19 @@ fn align_to_haplotypes(line: &[u8], refseq: &[u8], aligner: &Aligner, out: &mut 
 fn align_and_count(
     input: impl BufRead,
     mut output: impl Write,
-    refseq: &[u8],
+    reference: Reference,
     steps: &[Params],
 ) -> io::Result<(GapCounts, Stats)> {
-    let mut counts = GapCounts::new(refseq.len());
+    let mut counts = GapCounts::new(reference.seq.len());
     let mut stats = Stats::default();
     for_each_piece(
         input,
         |lines, size| {
             let mut out = Vec::with_capacity(size + 1024);
             let mut stats = Stats::default();
-            lines.for_each(|line| align_line(line, refseq, steps, &mut out, &mut stats));
-            let mut counts = GapCounts::new(refseq.len());
-            for record in out.split(|&b| b == b'\n').filter_map(|line| parse_alignment(line, refseq)) {
+            lines.for_each(|line| align_line(line, reference, steps, &mut out, &mut stats));
+            let mut counts = GapCounts::new(reference.seq.len());
+            for record in out.split(|&b| b == b'\n').filter_map(|line| parse_alignment(line, reference)) {
                 counts.add(record.pos - 1, &record.cigar);
             }
             (out, counts, stats)
@@ -444,22 +514,22 @@ fn align_and_count(
 /// a compressed temporary file, because all of them are needed first.
 fn align_sam_together<T: Send>(
     input: impl BufRead,
-    refseq: &[u8],
+    reference: Reference,
     steps: &[Params],
     convert: impl Fn(Vec<u8>) -> T + Sync,
     mut finish: impl FnMut(T) -> io::Result<()>,
 ) -> io::Result<Stats> {
-    let (aligned, (counts, mut stats)) = Spool::new(|file| align_and_count(input, file, refseq, steps))?;
+    let (aligned, (counts, mut stats)) = Spool::new(|file| align_and_count(input, file, reference, steps))?;
     let mut common = counts.common();
     common.retain(|gap, _| is_aligned(gap, steps));
-    let regions = regions(common, refseq.len());
+    let regions = regions(common, reference.seq.len());
     let mut groups = Groups::new(&regions);
     if !regions.is_empty() {
         for_each_piece(
             aligned.open()?,
             |lines, _| {
                 let mut part = Groups::new(&regions);
-                for record in lines.filter_map(|line| parse_alignment(line, refseq)) {
+                for record in lines.filter_map(|line| parse_alignment(line, reference)) {
                     part.add(record.pos - 1, &record.cigar, record.fields[9]);
                 }
                 part
@@ -470,13 +540,13 @@ fn align_sam_together<T: Send>(
             },
         )?;
     }
-    let aligner = groups.aligner(refseq);
+    let aligner = groups.aligner(reference.seq);
     for_each_piece(
         aligned.open()?,
         |lines, size| {
             let mut out = Vec::with_capacity(size + 1024);
             let mut stats = Stats::default();
-            lines.for_each(|line| align_to_haplotypes(line, refseq, &aligner, &mut out, &mut stats));
+            lines.for_each(|line| align_to_haplotypes(line, reference, &aligner, &mut out, &mut stats));
             (convert(out), stats)
         },
         |(result, part)| {
@@ -507,7 +577,7 @@ mod tests {
 
     fn sam(line: &str) -> (String, Stats) {
         let mut out = Vec::new();
-        let stats = align_sam(line.as_bytes(), REF, &[step(24)], false, |text| text, |text| out.write_all(&text)).unwrap();
+        let stats = align_sam(line.as_bytes(), Reference { seq: REF, name: None }, &[step(24)], false, |text| text, |text| out.write_all(&text)).unwrap();
         (String::from_utf8(out).unwrap(), stats)
     }
 

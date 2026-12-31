@@ -1,4 +1,4 @@
-import cython  # type: ignore
+"""Scores of nucleotide pairs, with ambiguous nucleotides."""
 
 IUPAC: dict[int, set[int]] = {
     ord(b'A'): set(b'A'),
@@ -20,8 +20,15 @@ IUPAC: dict[int, set[int]] = {
 }
 
 
-@cython.ccall
 def iupac_score(na_a: int, na_b: int, del_as: int = ord(b'-')) -> float:
+    """Compare two nucleotides.
+
+    :param na_a: a nucleotide
+    :param na_b: the other nucleotide
+    :param del_as: notation of a gap
+    :returns: 1 if they are the same, 0 for two gaps, and otherwise the negative share of the
+        possible bases that only one of them has
+    """
     if na_a == na_b == del_as:
         # both are in-frame deletions, no penalty applied
         return 0

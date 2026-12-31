@@ -142,6 +142,5 @@ dmypy.json
 *.swp
 *.swo
 
-*.c
-
 benchmarks
+docs/_build/

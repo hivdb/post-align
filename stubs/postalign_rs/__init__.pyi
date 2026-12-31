@@ -198,6 +198,7 @@ def codon_align_sam(
     input_fd: int,
     output_fd: int,
     refseq: bytes,
+    refname: bytes,
     steps: Sequence[tuple[int, int, dict[int, dict[tuple[int, int], int]], int, int]],
     threads: int,
     keep_frameshifts: bool,

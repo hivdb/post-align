@@ -10,7 +10,6 @@ on:
       - .github/workflows/release.yml
       - MANIFEST.in
       - pyproject.toml
-      - setup.py
       - postalign/version.py
       - rust_ext/Cargo.*
   workflow_dispatch:

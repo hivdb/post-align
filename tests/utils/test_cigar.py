@@ -19,7 +19,7 @@ def test_alignment(deletion: str) -> None:
 
 
 def test_cigar_beyond_the_sequence() -> None:
-    with pytest.raises(ValueError, match='Unmatched alignment length'):
+    with pytest.raises(ValueError, match='it needs more bases than there are'):
         align(CIGAR(0, 1, '12M'))
 
 
@@ -32,3 +32,8 @@ def test_shrink_by_ref(size: int, expected: str) -> None:
 
 def test_repr() -> None:
     assert repr(CIGAR(3, 1, '3M')) == "<CIGAR '3M' ref_start=3 seq_start=1>"
+
+
+def test_unsupported_operation() -> None:
+    with pytest.raises(ValueError, match="Unsupported CIGAR: '2S3M'"):
+        CIGAR(0, 1, '2S3M')

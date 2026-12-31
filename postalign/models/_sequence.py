@@ -1,7 +1,5 @@
 from typing import TypeAlias
 
-import cython  # type: ignore
-
 from .aa_position import AAPosition
 from .na_position import NAPosition, NAPositionList
 
@@ -17,13 +15,22 @@ SKIP_VALIDATION = _SkipValidationSentinel()
 VALID_NOTATIONS: dict[type[NAPosition] | type[AAPosition], bytes] = {NAPosition: b'ACGTUWSMKRYBDHVN.-'}
 
 
-@cython.ccall
 def sanitize_sequence(
     seqtext: list[NAPosition] | list[AAPosition] | NAPositionList,
     seqtype: type[NAPosition] | type[AAPosition],
     header: str,
     skip_invalid: bool | _SkipValidationSentinel,
 ) -> NAPositionList:
+    """Check the nucleotides of a new sequence, and remove those that are not valid.
+
+    :param seqtext: the nucleotides
+    :param seqtype: type of the positions
+    :param header: name of the sequence, for the error message
+    :param skip_invalid: remove invalid notations instead of raising an error
+    :returns: the valid nucleotides
+    :raises NotImplementedError: for amino acids
+    :raises ValueError: if there are invalid notations and *skip_invalid* is false
+    """
     if seqtype == AAPosition:
         raise NotImplementedError('Amino acid is not yet supported')
 

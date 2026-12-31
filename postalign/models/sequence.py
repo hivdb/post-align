@@ -1,3 +1,5 @@
+"""A sequence and its history."""
+
 import re
 from collections.abc import Generator
 from typing import Generic, TypeVar, Union
@@ -15,6 +17,20 @@ Position = TypeVar('Position', NAPosition, AAPosition)
 
 
 class Sequence(Generic[Position]):
+    """A sequence, usually with gaps because it is aligned.
+
+    A sequence does not change: methods and slices return a new one, with one more step in
+    :attr:`modifiers`.
+
+    :ivar header: name, the header line up to the first space
+    :ivar description: rest of the header line
+    :ivar seqtext: the nucleotides and gaps
+    :ivar seqid: number in the input, from 1
+    :ivar seqtype: type of the positions
+    :ivar abs_seqstart: number of bases of the original sequence before the first one
+    :ivar modifiers_: history, ``None`` if the sequence is new
+    """
+
     header: str
     description: str
     seqtext: list[Position] | NAPositionList
@@ -35,6 +51,18 @@ class Sequence(Generic[Position]):
         modifiers_: ModifierLinkedList | None = None,
         skip_invalid: bool | _SkipValidationSentinel = True,
     ) -> None:
+        """Create a sequence.
+
+        :param header: name
+        :param description: rest of the header line
+        :param seqtext: the nucleotides and gaps
+        :param seqid: number in the input, from 1
+        :param seqtype: type of the positions
+        :param abs_seqstart: number of bases of the original sequence before the first one
+        :param modifiers_: history, ``None`` if the sequence is new
+        :param skip_invalid: remove invalid notations instead of raising an error
+        :raises ValueError: if there are invalid notations and *skip_invalid* is false
+        """
         if skip_invalid is not SKIP_VALIDATION:
             seqtext = sanitize_sequence(seqtext, seqtype, header, skip_invalid)
 
@@ -59,6 +87,7 @@ class Sequence(Generic[Position]):
 
     @property
     def seqtext_as_str(self: 'Sequence') -> str:
+        """The nucleotides and gaps as text."""
         st = self.seqtext
         if isinstance(st, NAPositionList):
             return st.as_str()
@@ -66,6 +95,7 @@ class Sequence(Generic[Position]):
 
     @property
     def headerdesc(self: 'Sequence') -> str:
+        """The whole header line."""
         hd: str = self.header
         if self.description:
             hd += ' ' + self.description
@@ -73,12 +103,19 @@ class Sequence(Generic[Position]):
 
     @property
     def modifiers(self: 'Sequence') -> ModifierLinkedList:
+        """History of the sequence."""
         if self.modifiers_ is None:
             return ModifierLinkedList()
         else:
             return self.modifiers_
 
     def __getitem__(self: 'Sequence', index: int | slice) -> Union[Position, 'Sequence']:
+        """Return a position, or a part of the sequence.
+
+        :param index: a number or a slice without step
+        :returns: the position, or a new sequence with the slice in its history
+        :raises ValueError: if the slice has a step
+        """
         seqtext = self.seqtext
         if isinstance(index, slice):
             seqtext = seqtext[index]
@@ -143,6 +180,12 @@ class Sequence(Generic[Position]):
             return seqtext[index]  # type: ignore[return-value]
 
     def __add__(self: 'Sequence', other: 'Sequence') -> 'Sequence':
+        """Join two parts of the same sequence.
+
+        :param other: the part that comes after this one
+        :returns: the joined sequence
+        :raises ValueError: if they are parts of different sequences
+        """
         if not isinstance(other, Sequence):
             raise TypeError(
                 f'unsupported operand type(s) for +: {self.__class__.__name__!r} and {other.__class__.__name__!r}'
@@ -171,9 +214,11 @@ class Sequence(Generic[Position]):
         )
 
     def __iter__(self: 'Sequence') -> Generator[Position, None, None]:
+        """Yield the positions."""
         yield from self.seqtext
 
     def __len__(self: 'Sequence') -> int:
+        """Number of positions, with gaps."""
         return len(self.seqtext)
 
     def push_seqtext(
@@ -232,6 +277,7 @@ class Sequence(Generic[Position]):
 
     @property
     def header_with_modifiers(self: 'Sequence') -> str:
+        """Name and history, as ``save-fasta`` writes them."""
         modtext: str = str(self.modifiers)
         if modtext:
             return f'{self.header} MOD::{self.modifiers}'

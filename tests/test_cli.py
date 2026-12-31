@@ -34,7 +34,7 @@ def test_msa_reference_is_a_file_or_a_name(ref: str) -> None:
 @pytest.mark.parametrize(
     ('form', 'ref', 'args', 'message'),
     [
-        ('MSA', 'other', SAVE, "Unable to locate reference 'other'"),
+        ('MSA', 'other', SAVE, "no sequence with the name of the reference, 'other'"),
         ('PAF', 'missing.fa', ['-p', 'rows.fa', *SAVE], 'must provided as a file path'),
         ('PAF', 'rows.fa', SAVE, '-p/--seqs-prior-alignment must provided'),
         ('MSA', 'rows.fa', [], 'No processor is specified'),

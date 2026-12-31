@@ -1,6 +1,6 @@
-from itertools import product
+"""Scores of amino acid pairs."""
 
-import cython  # type: ignore
+from itertools import product
 
 BLOSUM62: dict[tuple[int, ...], int] = {
     tuple(b'AA'): 4,
@@ -406,7 +406,6 @@ BLOSUM62: dict[tuple[int, ...], int] = {
 }
 
 
-@cython.ccall
 def blosum62_score(
     a: bytes,
     b: bytes,
@@ -417,6 +416,21 @@ def blosum62_score(
     a_del_penalty: int = -1,
     b_del_penalty: int = -1,
 ) -> float:
+    """Average the scores of all pairs of two sets of amino acids.
+
+    A codon with ambiguous nucleotides has several amino acids. Deleted codons and codons with
+    a frameshift have their own notations and penalties.
+
+    :param a: amino acids of one codon
+    :param b: amino acids of the other codon
+    :param fs_as: notation of a frameshift
+    :param del_as: notation of a deletion
+    :param a_fs_penalty: score if only *a* has a frameshift
+    :param b_fs_penalty: score if only *b* has a frameshift
+    :param a_del_penalty: score if only *a* is deleted
+    :param b_del_penalty: score if only *b* is deleted
+    :returns: the average score
+    """
     aa_a: int
     aa_b: int
     total_score: float = 0.0

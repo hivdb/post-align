@@ -1,3 +1,5 @@
+"""``save-json``: write the codons, mutations and frameshifts of each gene."""
+
 from collections.abc import Iterable
 
 import click
@@ -13,6 +15,14 @@ from ..processor import Processor, output_processor
 def gene_range_tuples_callback(
     ctx: click.Context, param: str, value: tuple[str]
 ) -> list[tuple[str, list[tuple[int, int]]]]:
+    """Read the genes and their ranges from the arguments.
+
+    :param ctx: context of the command
+    :param param: the argument
+    :param value: names, each followed by the first and last position of every range
+    :returns: names and ranges
+    :raises click.ClickException: if a position is missing, or if a range is too short
+    """
     one: str
     tuples: list[tuple[str, list[tuple[int, int]]]] = []
     cur_gene: str = ''
@@ -72,9 +82,11 @@ def save_json(
         yield '[\n'
         for idx, (refseq, seq) in enumerate(iterator):
             reports: str = postalign_rs.gene_reports_json(refseq.nas, seq.nas, genes, PositionFlag.TRIM_BY_SEQ)
+            # minimap2 gets numbers as names, which come before the original ones
+            name: str = seq.description if seq.header == str(seq.seqid) else seq.headerdesc
             head: str = dump_fields(
                 {
-                    'Name': seq.description,
+                    'Name': name,
                     'Modifiers': [[str(mod) for mod in mods] for _, mods in seq.modifiers],
                 }
             )

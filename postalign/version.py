@@ -1,1 +1,3 @@
-VERSION = '0.3.0'
+"""Version of the package."""
+
+VERSION = '0.3.1'

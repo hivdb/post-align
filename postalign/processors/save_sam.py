@@ -12,8 +12,9 @@ import click
 import postalign_rs
 
 from ..cli import cli
-from ..models import Message, NAPosition, RefSeqPair
+from ..models import Message, NAPosition, RefSeqPair, Sequence
 from ..parsers import fasta
+from ..parsers.errors import InputError
 from ..processor import CodonAlignmentParams, Processor, output_processor
 
 # name, and first and last position of each range
@@ -37,6 +38,16 @@ def make_sam_processor(
     compare_reads: bool,
     codfreq: tuple[list[Region], list[Region]] | None = None,
 ) -> SamProcessor:
+    """Create an output processor that only holds the options, as Rust does the work.
+
+    :param command_name: name of the subcommand
+    :param threads: number of threads, 0 for all CPU cores
+    :param keep_frameshifts: leave gaps that are not whole codons in place
+    :param compare_reads: align the reads to the haplotypes of the sample
+    :param codfreq: genes and untranslated regions to count, or ``None`` to write SAM
+    :returns: the processor
+    """
+
     @output_processor(command_name)
     def processor(iterator: Iterable[RefSeqPair], messages: list[Message]) -> Iterable[str]:
         raise click.ClickException(f"{command_name} only works with -f/--alignment-format 'SAM'")
@@ -100,24 +111,29 @@ def process_sam(
     if not isinstance(last_processor, SamProcessor):
         raise click.ClickException("alignment format 'SAM' must be saved with save-sam or save-codfreq")
 
-    refseq: bytes = next(fasta.load(reference, NAPosition, remove_gaps=True)).seqtext_as_str.encode('ASCII')
+    refseq: Sequence = fasta.load_first(reference, NAPosition)
+    refsize: int = len(refseq)
     steps: list[CodonAlignmentParams] = []
     for processor in processors[:-1]:
         params = processor.codon_alignment_params
         if params is None:
             raise click.ClickException(f"{processor.command_name} does not support alignment format 'SAM'")
-        steps.append(params if params.ref_end > 0 else params._replace(ref_end=len(refseq)))
+        steps.append(params if params.ref_end > 0 else params._replace(ref_end=refsize))
 
     output_sam.flush()
-    reads, gapped, changed = postalign_rs.codon_align_sam(
-        input_sam.fileno(),
-        output_sam.fileno(),
-        refseq,
-        steps,
-        last_processor.threads,
-        last_processor.keep_frameshifts,
-        last_processor.compare_reads,
-        last_processor.codfreq,
-    )
+    try:
+        reads, gapped, changed = postalign_rs.codon_align_sam(
+            input_sam.fileno(),
+            output_sam.fileno(),
+            refseq.nas.as_bytes(),
+            refseq.header.encode('ASCII', 'ignore'),
+            steps,
+            last_processor.threads,
+            last_processor.keep_frameshifts,
+            last_processor.compare_reads,
+            last_processor.codfreq,
+        )
+    except ValueError as exc:
+        raise InputError('SAM', str(exc)) from exc
     if verbose:
         click.echo(f'{reads} reads, {gapped} with gaps, {changed} realigned', err=True)

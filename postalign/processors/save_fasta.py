@@ -1,3 +1,5 @@
+"""``save-fasta``: write the alignment as FASTA."""
+
 from collections.abc import Iterable
 
 import click
@@ -12,16 +14,20 @@ from ..processor import Processor, output_processor
 @click.option(
     '--preserve-order',
     is_flag=True,
-    help=('Preserve original sequence input order / place ref sequence at first'),
+    help=('Write the reference where it is in the input, instead of at the begin'),
 )
 @click.option(
     '--modifiers/--no-modifiers',
     default=True,
     help=('Include/exclude modification steps (modifiers) in sequence headers'),
 )
-@click.option('--pairwise/--msa', default=False, help='Save alignments in pairwise or MSA form')
+@click.option('--pairwise/--msa', default=False, help='Write the reference before each sequence, or only once')
 def save_fasta(preserve_order: bool, modifiers: bool, pairwise: bool) -> Processor[Iterable[str]]:
-    """Save prior post-alignment results as a FASTA file"""
+    """Save the alignment as a FASTA file
+
+    An insertion adds columns to one pair only. Use --pairwise if there can be any that the
+    input does not have in all rows, as after codon-alignment.
+    """
 
     @output_processor('save-fasta')
     def processor(iterator: Iterable[RefSeqPair], messages: list[Message]) -> Iterable[str]:

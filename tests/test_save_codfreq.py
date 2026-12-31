@@ -91,7 +91,13 @@ def test_ranges_of_a_gene(tmp_path: Path) -> None:
 
 
 def test_unusable_reads_are_not_counted(tmp_path: Path) -> None:
-    reads = [(0, '*', 'ATG', 'III'), (1, '9M', 'ATG', 'III'), (1, '3M', '*', '*'), (1, '3M', 'ATG', 'II')]
+    reads = [
+        (0, '*', 'ATG', 'III'),
+        (0, '3M', 'ATG', 'III'),
+        (1, '9M', 'ATG', 'III'),
+        (1, '3M', '*', '*'),
+        (1, '3M', 'ATG', 'II'),
+    ]
     assert save_codfreq(tmp_path, reads, 'save-codfreq', '--gene', 'A:1-9') == [HEADER]
 
 
@@ -270,3 +276,45 @@ def test_public_reads(platform: str, threads: str, tmp_path: Path) -> None:
             sums[name, pos] += num
     assert totals == sums
     assert len(totals) > 50
+
+
+# most reads have an inserted base after position 8, and a deleted one at position 12
+SHIFTED = REF[:8] + 'C' + REF[8:11] + REF[12:]
+SHIFTED_READS: list[Read] = [(1, '8M1I3M1D24M', SHIFTED, '*')] * 2 + [(1, '36M', REF, '*')]
+
+
+@pytest.mark.parametrize(
+    'steps',
+    [
+        ['codon-alignment', '1', '36'],
+        ['codon-alignment', '--gap-placement-score', '6ins:20,7/3del:20,16del:5', '1', '36'],
+        ['codon-alignment', '1', '15', 'codon-alignment', '16', '36'],
+        ['codon-alignment', '--window-size=2', '1', '9', 'codon-alignment', '10', '36'],
+        ['codon-alignment', '--min-gap-distance=1', '1', '36', 'codon-alignment', '1', '36'],
+    ],
+)
+def test_ranges_that_meet_are_like_one(tmp_path: Path, steps: list[str]) -> None:
+    """The place where a gene is split into ranges makes no difference"""
+    reads: list[Read] = [*SHIFTED_READS, (4, '6M3D9M', REF[3:9] + REF[12:21], '*')]
+    args = ['save-codfreq', '--keep-frameshifts', '--gene']
+    expected = save_codfreq(tmp_path, reads, *steps, *args, 'A:1-36')
+    assert expected != save_codfreq(tmp_path, reads, *args, 'A:1-36')
+    for cut in range(1, 36):
+        if '--window-size=2' in steps and cut in (10, 11):
+            continue  # the second step begins in a codon of both ranges, and leaves it out
+        rows = save_codfreq(tmp_path, reads, *steps, *args, f'A:1-{cut},{cut + 1}-36')
+        assert rows == expected, cut
+
+
+def test_steps_without_a_covered_codon_do_nothing(tmp_path: Path) -> None:
+    args = ['save-codfreq', '--keep-frameshifts', '--gene', 'A:2-22']
+    middle: list[Read] = [(8, '4M1I2M1D3M', REF[7:11] + 'C' + REF[11:13] + REF[14:17], '*')]
+    for steps in (
+        ['codon-alignment', '1', '4'],  # less than a codon of the gene
+        ['codon-alignment', '2', '7'],  # before the read
+        ['codon-alignment', '17', '22'],  # after the read
+        ['codon-alignment', '23', '36'],  # after the gene
+    ):
+        rows = save_codfreq(tmp_path, middle, *steps, *args)
+        assert len(rows) > 2
+        assert rows == save_codfreq(tmp_path, middle, *args)

@@ -1,14 +1,18 @@
-import cython  # type: ignore
+"""Split an alignment into codons of the reference."""
 
 from ..models import NAPosition
 from ..models.na_position import NAPositionList
 
 
-@cython.ccall
-@cython.returns(tuple)
 def group_by_codons(
     refnas: list[NAPosition], seqnas: list[NAPosition]
 ) -> tuple[list[list[NAPosition]], list[list[NAPosition]]]:
+    """Split a pair into codons. Each begins at a reference base; insertions belong to the codon before.
+
+    :param refnas: the reference, beginning with a codon
+    :param seqnas: the sequence aligned to it
+    :returns: the codons of both
+    """
     refcodons: list[list[NAPosition]] = []
     seqcodons: list[list[NAPosition]] = []
     lastrefcodon: list[NAPosition] | None = None
@@ -29,9 +33,12 @@ def group_by_codons(
     return refcodons, seqcodons
 
 
-@cython.ccall
-@cython.returns(slice)
 def find_codon_trim_slice(codons: list[list[NAPosition]]) -> slice:
+    """Find the part without the deleted codons at both ends.
+
+    :param codons: codons of a sequence
+    :returns: the slice to keep
+    """
     left_trim: int = 0
     for idx, codon in enumerate(codons):
         if NAPosition.all_have_gap(codon):
@@ -48,13 +55,18 @@ def find_codon_trim_slice(codons: list[list[NAPosition]]) -> slice:
     return slice(left_trim, right_trim)
 
 
-@cython.ccall
-@cython.returns(list)
 def group_by_gene_codons(
     refnas: NAPositionList,
     seqnas: NAPositionList,
     gene_range_tuples: list[tuple[str, list[tuple[int, int]]]],
 ) -> list[tuple[str, list[list[NAPosition]], list[list[NAPosition]]]]:
+    """Split the genes of a pair into codons.
+
+    :param refnas: the reference
+    :param seqnas: the sequence aligned to it
+    :param gene_range_tuples: names and ranges of the genes, in reference positions from 1
+    :returns: name, codons of the reference and codons of the sequence for each gene
+    """
     gene: str
     ranges: list[tuple[int, int]]
     results: list[tuple[str, list[list[NAPosition]], list[list[NAPosition]]]] = []

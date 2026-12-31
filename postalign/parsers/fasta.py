@@ -1,5 +1,9 @@
-from collections.abc import Generator, Iterable
+"""FASTA files."""
+
+from collections.abc import Generator
 from typing import TextIO
+
+import click
 
 from ..models import NAPositionList, Position, Sequence
 
@@ -7,16 +11,24 @@ GAP_CHARS = b'.-'
 
 
 def load(fp: TextIO, seqtype: type[Position], *, remove_gaps: bool = False) -> Generator[Sequence, None, None]:
+    """Read a FASTA file.
+
+    Lines that begin with ``#`` are comments. Letters that are no nucleotides are left out.
+
+    :param fp: the FASTA file
+    :param seqtype: type of the positions, ``NAPosition``
+    :param remove_gaps: remove ``-`` and ``.``
+    :returns: the sequences, numbered from 1
+    """
     header: str = ''
     curseq: bytearray = bytearray()
     seqid: int = 0
 
     def make_seq() -> Sequence:
-        nonlocal seqid
+        nonlocal curseq, seqid
         seqid += 1
         if remove_gaps:
-            for gap in GAP_CHARS:
-                curseq.replace(bytes([gap]), b'')
+            curseq = curseq.translate(None, GAP_CHARS)
 
         headerdesc = header.split(' ', 1)
         description = ''
@@ -46,5 +58,15 @@ def load(fp: TextIO, seqtype: type[Position], *, remove_gaps: bool = False) -> G
         yield make_seq()
 
 
-def dump(sequences: Iterable[Sequence], fp: TextIO, seqtype: str) -> None:
-    pass
+def load_first(fp: TextIO, seqtype: type[Position]) -> Sequence:
+    """Read the first sequence of a FASTA file, without gaps. This is how a reference is given.
+
+    :param fp: the FASTA file
+    :param seqtype: type of the positions, ``NAPosition``
+    :returns: the sequence
+    :raises click.ClickException: if the file has no sequence
+    """
+    seq: Sequence | None = next(load(fp, seqtype, remove_gaps=True), None)
+    if seq is None:
+        raise click.ClickException('The reference file (-r/--reference) has no sequence')
+    return seq

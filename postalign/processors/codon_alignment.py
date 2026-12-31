@@ -1,6 +1,6 @@
 """Codon alignment with optimized gap placement.
 
-Provides a pure-Python/Cython codon alignment implementation and a CLI
+Provides a pure-Python codon alignment implementation and a CLI
 command that supports switching between the Python backend and the
 Rust-accelerated backend (``codon_alignment_rust``).
 
@@ -31,7 +31,6 @@ from collections.abc import Iterable
 from itertools import chain, groupby
 
 import click
-import cython  # type: ignore
 
 from ..cli import cli
 from ..models import NAPosition, NAPositionList, RefSeqPair, Sequence
@@ -65,9 +64,6 @@ CodonPair = tuple[
 # -----------------------------------------------------------------------
 
 
-@cython.cfunc
-@cython.inline
-@cython.returns(tuple)
 def extend_codons_until_gap(
     ref_codons: list[list[NAPosition]],
     seq_codons: list[list[NAPosition]],
@@ -75,13 +71,10 @@ def extend_codons_until_gap(
 ) -> tuple[list[list[NAPosition]], list[list[NAPosition]], int]:
     """Extend codon lists in *direction* until a gap is encountered.
 
-    Args:
-        ref_codons: Reference codon lists to extend from.
-        seq_codons: Sequence codon lists to extend from.
-        direction: ``LEFT`` or ``RIGHT``.
-
-    Returns:
-        A 3-tuple ``(ref_codons, seq_codons, count)`` where *count* is
+    :param ref_codons: Reference codon lists to extend from.
+    :param seq_codons: Sequence codon lists to extend from.
+    :param direction: ``LEFT`` or ``RIGHT``.
+    :returns: A 3-tuple ``(ref_codons, seq_codons, count)`` where *count* is
         the number of gap-free codons that were included.
     """
     if direction == LEFT:
@@ -108,9 +101,6 @@ def extend_codons_until_gap(
     return ref_codons, seq_codons, len(ref_codons)
 
 
-@cython.cfunc
-@cython.inline
-@cython.returns(list)
 def find_windows_with_gap(refnas: list[NAPosition], seqnas: list[NAPosition], min_gap_distance: int) -> list[slice]:
     """Return slices covering contiguous gap regions.
 
@@ -137,8 +127,6 @@ def find_windows_with_gap(refnas: list[NAPosition], seqnas: list[NAPosition], mi
     return windows
 
 
-@cython.cfunc
-@cython.inline
 def find_first_gap(nas: list[NAPosition]) -> int:
     """Return the index of the first gap in *nas*, or ``-1``."""
     idx: int
@@ -149,9 +137,6 @@ def find_first_gap(nas: list[NAPosition]) -> int:
     return -1
 
 
-@cython.cfunc
-@cython.inline
-@cython.returns(list)
 def move_gap_to_codon_end(codons: list[list[NAPosition]]) -> list[list[NAPosition]]:
     """Move gaps to the end of each codon triple."""
     new_codons: list[list[NAPosition]] = []
@@ -160,9 +145,6 @@ def move_gap_to_codon_end(codons: list[list[NAPosition]]) -> list[list[NAPositio
     return new_codons
 
 
-@cython.cfunc
-@cython.inline
-@cython.returns(tuple)
 def separate_gaps_from_nas(
     nas: list[NAPosition],
 ) -> tuple[list[NAPosition], list[NAPosition]]:
@@ -178,9 +160,6 @@ def separate_gaps_from_nas(
     return nongaps, gaps
 
 
-@cython.cfunc
-@cython.inline
-@cython.returns(list)
 def remove_n_gaps(nas: list[NAPosition], n_gaps: int) -> list[NAPosition]:
     """Remove the first *n_gaps* gap positions from *nas*."""
     na: NAPosition
@@ -193,9 +172,6 @@ def remove_n_gaps(nas: list[NAPosition], n_gaps: int) -> list[NAPosition]:
     return result
 
 
-@cython.cfunc
-@cython.inline
-@cython.returns(tuple)
 def remove_redundant_gaps(
     refnas: list[NAPosition], seqnas: list[NAPosition]
 ) -> tuple[list[NAPosition], list[NAPosition]]:
@@ -226,8 +202,6 @@ def to_single(value: float) -> float:
     return single
 
 
-@cython.cfunc
-@cython.inline
 def calc_match_score_precomputed(
     mynas: list[NAPosition],
     othernas: list[NAPosition],
@@ -239,14 +213,11 @@ def calc_match_score_precomputed(
     Re-uses *other_aas* (precomputed amino-acid translations of the
     other side) to avoid redundant ``translate_codons`` calls.
 
-    Args:
-        mynas: Candidate gap-inserted positions.
-        othernas: The other (fixed) side positions.
-        other_aas: Precomputed amino-acid list for *othernas*.
-        base_score: Starting score (typically ``-gaplen``).
-
-    Returns:
-        The total alignment score for this candidate placement.
+    :param mynas: Candidate gap-inserted positions.
+    :param othernas: The other (fixed) side positions.
+    :param other_aas: Precomputed amino-acid list for *othernas*.
+    :param base_score: Starting score (typically ``-gaplen``).
+    :returns: The total alignment score for this candidate placement.
     """
     myna: NAPosition
     otherna: NAPosition
@@ -266,9 +237,6 @@ def calc_match_score_precomputed(
 # -----------------------------------------------------------------------
 
 
-@cython.cfunc
-@cython.inline
-@cython.returns(list)
 def find_best_matches(
     mynas: list[NAPosition],
     othernas: list[NAPosition],
@@ -288,17 +256,14 @@ def find_best_matches(
     2. Original gap position preserved.
     3. Leftmost index (``-idx``).
 
-    Args:
-        mynas: The side that contains the gap.
-        othernas: The other (fixed) side.
-        bp1_indices: Indices at reading-frame codon boundaries.
-        gap_type: ``REFGAP`` or ``SEQGAP``.
-        gap_placement_score: ``{(napos, gaplen): score}`` bonus map.
-        is_start: Whether this window touches the sequence start.
-        is_end: Whether this window touches the sequence end.
-
-    Returns:
-        The re-ordered *mynas* with the gap at the best position.
+    :param mynas: The side that contains the gap.
+    :param othernas: The other (fixed) side.
+    :param bp1_indices: Indices at reading-frame codon boundaries.
+    :param gap_type: ``REFGAP`` or ``SEQGAP``.
+    :param gap_placement_score: ``{(napos, gaplen): score}`` bonus map.
+    :param is_start: Whether this window touches the sequence start.
+    :param is_end: Whether this window touches the sequence end.
+    :returns: The re-ordered *mynas* with the gap at the best position.
     """
     idx: int
     score: tuple[float, int, int]
@@ -347,9 +312,6 @@ def find_best_matches(
     return best_mynas
 
 
-@cython.cfunc
-@cython.inline
-@cython.returns(tuple)
 def paired_find_best_matches(
     refnas: list[NAPosition],
     seqnas: list[NAPosition],
@@ -364,16 +326,13 @@ def paired_find_best_matches(
     reference, then calls ``find_best_matches`` on whichever side
     carries the gap.
 
-    Args:
-        refnas: Reference positions (may contain gaps if REFGAP).
-        seqnas: Sequence positions (may contain gaps if SEQGAP).
-        gap_type: ``REFGAP`` or ``SEQGAP``.
-        gap_placement_score: Full ``{gap_type: {(pos, len): score}}`` map.
-        is_seq_start: True if window touches sequence start.
-        is_seq_end: True if window touches sequence end.
-
-    Returns:
-        Updated ``(refnas, seqnas)`` with the gap repositioned.
+    :param refnas: Reference positions (may contain gaps if REFGAP).
+    :param seqnas: Sequence positions (may contain gaps if SEQGAP).
+    :param gap_type: ``REFGAP`` or ``SEQGAP``.
+    :param gap_placement_score: Full ``{gap_type: {(pos, len): score}}`` map.
+    :param is_seq_start: True if window touches sequence start.
+    :param is_seq_end: True if window touches sequence end.
+    :returns: Updated ``(refnas, seqnas)`` with the gap repositioned.
     """
     idx: int
     na: NAPosition
@@ -410,7 +369,6 @@ def paired_find_best_matches(
     return refnas, seqnas
 
 
-@cython.ccall
 def codon_pairs_group_key(
     cdpair: tuple[int, tuple[list[NAPosition], list[NAPosition]]],
 ) -> int:
@@ -425,9 +383,6 @@ def codon_pairs_group_key(
     return NOGAP
 
 
-@cython.cfunc
-@cython.inline
-@cython.returns(list)
 def move_gaps_to_center(nas: list[NAPosition]) -> list[NAPosition]:
     """Move all gaps in *nas* to the centre of the non-gap bases."""
     new_nas: list[NAPosition]
@@ -438,9 +393,6 @@ def move_gaps_to_center(nas: list[NAPosition]) -> list[NAPosition]:
     return new_nas
 
 
-@cython.cfunc
-@cython.inline
-@cython.returns(tuple)
 def gather_gaps(
     refnas: list[NAPosition], seqnas: list[NAPosition], min_gap_distance: int
 ) -> tuple[list[NAPosition], list[NAPosition]]:
@@ -472,9 +424,6 @@ def gather_gaps(
 # -----------------------------------------------------------------------
 
 
-@cython.cfunc
-@cython.inline
-@cython.returns(tuple)
 def adjust_gap_placement(
     refcodons: list[list[NAPosition]],
     seqcodons: list[list[NAPosition]],
@@ -568,9 +517,6 @@ def adjust_gap_placement(
 # -----------------------------------------------------------------------
 
 
-@cython.cfunc
-@cython.inline
-@cython.returns(tuple)
 def realign_gaps(
     refnas: list[NAPosition],
     seqnas: list[NAPosition],
@@ -585,17 +531,14 @@ def realign_gaps(
     This is the main internal entry point that chains gap gathering,
     codon grouping, gap placement adjustment, and codon-end gap movement.
 
-    Args:
-        refnas: Reference NA positions for the active window.
-        seqnas: Sequence NA positions for the active window.
-        min_gap_distance: Maximum NA distance for gap merging.
-        window_size: Number of flanking codons to consider.
-        gap_placement_score: Bonus/penalty map.
-        is_seq_start: True if the window starts at sequence start.
-        is_seq_end: True if the window ends at sequence end.
-
-    Returns:
-        Updated ``(refnas, seqnas)`` with gaps optimally placed.
+    :param refnas: Reference NA positions for the active window.
+    :param seqnas: Sequence NA positions for the active window.
+    :param min_gap_distance: Maximum NA distance for gap merging.
+    :param window_size: Number of flanking codons to consider.
+    :param gap_placement_score: Bonus/penalty map.
+    :param is_seq_start: True if the window starts at sequence start.
+    :param is_seq_end: True if the window ends at sequence end.
+    :returns: Updated ``(refnas, seqnas)`` with gaps optimally placed.
     """
     refcodons: list[list[NAPosition]]
     seqcodons: list[list[NAPosition]]
@@ -618,8 +561,6 @@ def realign_gaps(
 # -----------------------------------------------------------------------
 
 
-@cython.ccall
-@cython.returns(tuple)
 def codon_align(
     refseq: Sequence,
     seq: Sequence,
@@ -635,17 +576,14 @@ def codon_align(
     *ref_end*, checks for gaps, and delegates to ``realign_gaps`` for
     the actual optimisation.
 
-    Args:
-        refseq: Reference ``Sequence`` object.
-        seq: Target ``Sequence`` object.
-        min_gap_distance: Merge gaps within this NA distance.
-        window_size: Flanking codons used during gap search.
-        gap_placement_score: ``{gap_type: {(pos, size): score}}`` map.
-        ref_start: First reference position (1-based, inclusive).
-        ref_end: Last reference position (1-based, inclusive).
-
-    Returns:
-        Updated ``(refseq, seq)`` pair with codon-aligned gaps.
+    :param refseq: Reference ``Sequence`` object.
+    :param seq: Target ``Sequence`` object.
+    :param min_gap_distance: Merge gaps within this NA distance.
+    :param window_size: Flanking codons used during gap search.
+    :param gap_placement_score: ``{gap_type: {(pos, size): score}}`` map.
+    :param ref_start: First reference position (1-based, inclusive).
+    :param ref_end: Last reference position (1-based, inclusive).
+    :returns: Updated ``(refseq, seq)`` pair with codon-aligned gaps.
     """
     refnas: list[NAPosition] = list(refseq.seqtext)
     seqnas: list[NAPosition] = list(seq.seqtext)
@@ -716,21 +654,14 @@ def codon_align(
 # -----------------------------------------------------------------------
 
 
-@cython.ccall
-@cython.returns(dict)
 def parse_gap_placement_score(value: str) -> dict[int, dict[tuple[int, int], int]]:
     """Parse a comma-separated gap-placement-score string.
 
     Each token has the form ``<pos>[/<size>](ins|del):<score>``.
 
-    Args:
-        value: Raw score string, e.g. ``"204ins:-5,2041/12del:10"``.
-
-    Returns:
-        ``{REFGAP: {(pos, size): score}, SEQGAP: {…}}``.
-
-    Raises:
-        ValueError: If any token does not match the expected pattern.
+    :param value: Raw score string, e.g. ``"204ins:-5,2041/12del:10"``.
+    :returns: ``{REFGAP: {(pos, size): score}, SEQGAP: {…}}``.
+    :raises ValueError: If any token does not match the expected pattern.
     """
     pos_size: str
     gap_type: str
@@ -750,8 +681,6 @@ def parse_gap_placement_score(value: str) -> dict[int, dict[tuple[int, int], int
     return scores
 
 
-@cython.ccall
-@cython.returns(dict)
 def gap_placement_score_callback(
     ctx: click.Context, param: click.Option, value: tuple[str]
 ) -> dict[int, dict[tuple[int, int], int]]:
@@ -811,7 +740,7 @@ def gap_placement_score_callback(
     type=click.Choice(['python', 'rust'], case_sensitive=False),
     default='rust',
     help=(
-        'Execution backend: "python" uses the pure-Python/Cython '
+        'Execution backend: "python" uses the pure-Python '
         'implementation; "rust" (default) uses the Rust-accelerated '
         'implementation via postalign_rs.'
     ),
@@ -828,14 +757,11 @@ def codon_alignment(
     backend: str,
     ref_start: int,
     ref_end: int,
-    # XXX: see https://github.com/cython/cython/issues/2753
-    # this has been fixed by cython 3.0
-    # ) -> Processor[Iterable[RefSeqPair]]:
-) -> Processor:
+) -> Processor[Iterable[RefSeqPair]]:
     """Perform codon alignment.
 
     A re-implementation of the "codon-align" tool created by LANL HIV
-    Sequence Database.  Supports a pure-Python/Cython backend and a
+    Sequence Database.  Supports a pure-Python backend and a
     Rust-accelerated backend selectable via ``--backend``.
 
     The arguments <REF_START> and <REF_END> provide the position range

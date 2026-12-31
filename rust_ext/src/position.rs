@@ -11,38 +11,41 @@ use crate::scoring::{is_gap as is_gap_byte, GAP as GAP_DASH};
 
 const GAP: Na = Na { notation: GAP_DASH, pos: -1, flag: 0 };
 
-/// Clone helper for `Option<PyObject>`.  `Py::clone_ref` requires
+/// Clone helper for `Option<Py<PyAny>>`.  `Py::clone_ref` requires
 /// the GIL token, so we grab it ourselves.
 #[inline]
-fn clone_opt_pyobj(opt: &Option<PyObject>) -> Option<PyObject> {
-    opt.as_ref().map(|o| Python::with_gil(|py| o.clone_ref(py)))
+fn clone_opt_pyobj(opt: &Option<Py<PyAny>>) -> Option<Py<PyAny>> {
+    opt.as_ref().map(|o| Python::attach(|py| o.clone_ref(py)))
 }
 
 // ---------------------------------------------------------------------------
 // NAPosition
 // ---------------------------------------------------------------------------
 
-/// A single nucleotide-acid position.
+/// One nucleotide or gap.
 ///
-/// Drop-in replacement for the Cython `NAPosition` class.  All fields,
-/// constructor parameters, dunder methods, and static/class methods
-/// are preserved so that existing Python code works unchanged.
+/// The static methods work on lists of them; `NAPositionList` is faster.
 #[pyclass(module = "postalign_rs")]
 #[derive(Debug)]
 pub struct NAPosition {
+    /// Letter, as its ASCII code.
     #[pyo3(get, set)]
     pub notation: i32,
+    /// Position in the sequence from 1, or -1 for a gap.
     #[pyo3(get, set)]
     pub pos: i32,
+    /// Bits of `PositionFlag`.
     // NOTE: we do NOT use `#[pyo3(set)]` on `flag` because PyO3
     // would generate `set_flag` which clashes with our static method
     // of the same name.  We implement the setter manually instead.
     #[pyo3(get)]
     pub flag: i32,
+    /// Whether it is `-` or `.`.
     #[pyo3(get)]
     pub is_gap: bool,
+    /// Anything that belongs to it, or `None`.
     #[pyo3(get, set)]
-    pub payload: Option<PyObject>,
+    pub payload: Option<Py<PyAny>>,
 }
 
 impl Clone for NAPosition {
@@ -61,7 +64,7 @@ impl Clone for NAPosition {
 impl NAPosition {
     #[new]
     #[pyo3(signature = (notation, pos, flag, payload=None))]
-    fn new(notation: i32, pos: i32, flag: i32, payload: Option<PyObject>) -> Self {
+    fn new(notation: i32, pos: i32, flag: i32, payload: Option<Py<PyAny>>) -> Self {
         NAPosition {
             notation,
             pos,
@@ -139,7 +142,7 @@ impl NAPosition {
     fn init_from_bytes(
         _cls: &Bound<'_, pyo3::types::PyType>,
         seq_text: Cow<'_, [u8]>,
-        seq_payload: Option<Vec<PyObject>>,
+        seq_payload: Option<Vec<Py<PyAny>>>,
     ) -> Vec<NAPosition> {
         let upper: Vec<u8> = seq_text.iter().map(|b| b.to_ascii_uppercase()).collect();
         let payloads = seq_payload.unwrap_or_default();
@@ -162,7 +165,7 @@ impl NAPosition {
                     flag: 0,
                     is_gap: is_g,
                     payload: payloads.get(i).map(|o| {
-                        Python::with_gil(|py| o.clone_ref(py))
+                        Python::attach(|py| o.clone_ref(py))
                     }),
                 }
             })
@@ -181,7 +184,7 @@ impl NAPosition {
     #[staticmethod]
     fn min_pos(nas: &Bound<'_, PyList>) -> PyResult<i32> {
         for i in 0..nas.len() {
-            let na = nas.get_item(i)?.downcast_into::<NAPosition>()?;
+            let na = nas.get_item(i)?.cast_into::<NAPosition>()?;
             let r = na.borrow();
             if r.pos > 0 {
                 return Ok(r.pos);
@@ -195,7 +198,7 @@ impl NAPosition {
     fn max_pos(nas: &Bound<'_, PyList>) -> PyResult<i32> {
         let len = nas.len();
         for i in (0..len).rev() {
-            let na = nas.get_item(i)?.downcast_into::<NAPosition>()?;
+            let na = nas.get_item(i)?.cast_into::<NAPosition>()?;
             let r = na.borrow();
             if r.pos > 0 {
                 return Ok(r.pos);
@@ -220,7 +223,7 @@ impl NAPosition {
             if stop > -1 && idx >= stop {
                 break;
             }
-            let na = nas.get_item(idx as usize)?.downcast_into::<NAPosition>()?;
+            let na = nas.get_item(idx as usize)?.cast_into::<NAPosition>()?;
             if na.borrow().pos > 0 {
                 return Ok(idx);
             }
@@ -245,7 +248,7 @@ impl NAPosition {
             if stop > -1 && idx >= stop {
                 continue;
             }
-            let na = nas.get_item(idx as usize)?.downcast_into::<NAPosition>()?;
+            let na = nas.get_item(idx as usize)?.cast_into::<NAPosition>()?;
             if na.borrow().pos > 0 {
                 return Ok(idx);
             }
@@ -259,7 +262,7 @@ impl NAPosition {
     fn set_flag_static(nas: &Bound<'_, PyList>, flag: i32) -> PyResult<()> {
         for i in 0..nas.len() {
             let item = nas.get_item(i)?;
-            let mut na = item.downcast::<NAPosition>()?.borrow_mut();
+            let mut na = item.cast::<NAPosition>()?.borrow_mut();
             na.flag |= flag;
         }
         Ok(())
@@ -269,7 +272,7 @@ impl NAPosition {
     #[staticmethod]
     fn any_has_flag(nas: &Bound<'_, PyList>, flag: i32) -> PyResult<bool> {
         for i in 0..nas.len() {
-            let na = nas.get_item(i)?.downcast_into::<NAPosition>()?;
+            let na = nas.get_item(i)?.cast_into::<NAPosition>()?;
             if (na.borrow().flag & flag) != 0 {
                 return Ok(true);
             }
@@ -281,7 +284,7 @@ impl NAPosition {
     #[staticmethod]
     fn all_have_flag(nas: &Bound<'_, PyList>, flag: i32) -> PyResult<bool> {
         for i in 0..nas.len() {
-            let na = nas.get_item(i)?.downcast_into::<NAPosition>()?;
+            let na = nas.get_item(i)?.cast_into::<NAPosition>()?;
             if (na.borrow().flag & flag) == 0 {
                 return Ok(false);
             }
@@ -294,7 +297,7 @@ impl NAPosition {
     fn count_gaps(nas: &Bound<'_, PyList>) -> PyResult<usize> {
         let mut count = 0;
         for i in 0..nas.len() {
-            let na = nas.get_item(i)?.downcast_into::<NAPosition>()?;
+            let na = nas.get_item(i)?.cast_into::<NAPosition>()?;
             if na.borrow().is_gap {
                 count += 1;
             }
@@ -307,7 +310,7 @@ impl NAPosition {
     fn count_nongaps(nas: &Bound<'_, PyList>) -> PyResult<usize> {
         let mut count = 0;
         for i in 0..nas.len() {
-            let na = nas.get_item(i)?.downcast_into::<NAPosition>()?;
+            let na = nas.get_item(i)?.cast_into::<NAPosition>()?;
             if !na.borrow().is_gap {
                 count += 1;
             }
@@ -319,7 +322,7 @@ impl NAPosition {
     #[staticmethod]
     fn any_has_gap(nas: &Bound<'_, PyList>) -> PyResult<bool> {
         for i in 0..nas.len() {
-            let na = nas.get_item(i)?.downcast_into::<NAPosition>()?;
+            let na = nas.get_item(i)?.cast_into::<NAPosition>()?;
             if na.borrow().is_gap {
                 return Ok(true);
             }
@@ -331,7 +334,7 @@ impl NAPosition {
     #[staticmethod]
     fn all_have_gap(nas: &Bound<'_, PyList>) -> PyResult<bool> {
         for i in 0..nas.len() {
-            let na = nas.get_item(i)?.downcast_into::<NAPosition>()?;
+            let na = nas.get_item(i)?.cast_into::<NAPosition>()?;
             if !na.borrow().is_gap {
                 return Ok(false);
             }
@@ -347,7 +350,7 @@ impl NAPosition {
         let result = PyList::empty(py);
         for i in 0..len {
             let item = nas.get_item(i)?;
-            let na: &Bound<'_, NAPosition> = item.downcast()?;
+            let na: &Bound<'_, NAPosition> = item.cast()?;
             if !na.borrow().is_gap {
                 result.append(&item)?;
             }
@@ -363,7 +366,7 @@ impl NAPosition {
     ) -> PyResult<Bound<'py, PyBytes>> {
         let mut v: Vec<u8> = Vec::with_capacity(nas.len());
         for i in 0..nas.len() {
-            let na = nas.get_item(i)?.downcast_into::<NAPosition>()?;
+            let na = nas.get_item(i)?.cast_into::<NAPosition>()?;
             v.push(na.borrow().notation as u8);
         }
         Ok(PyBytes::new(py, &v))
@@ -377,7 +380,7 @@ impl NAPosition {
     ) -> PyResult<String> {
         let mut s = String::with_capacity(nas.len());
         for i in 0..nas.len() {
-            let na = nas.get_item(i)?.downcast_into::<NAPosition>()?;
+            let na = nas.get_item(i)?.cast_into::<NAPosition>()?;
             s.push(na.borrow().notation as u8 as char);
         }
         Ok(s)
@@ -438,7 +441,7 @@ impl NAPosition {
             let mut ie = idx_end;
             while is > 0 {
                 let na = nas.get_item((is - 1) as usize)?
-                    .downcast_into::<NAPosition>()?;
+                    .cast_into::<NAPosition>()?;
                 if !na.borrow().is_gap {
                     break;
                 }
@@ -446,7 +449,7 @@ impl NAPosition {
             }
             while ie < len_i32 {
                 let na = nas.get_item(ie as usize)?
-                    .downcast_into::<NAPosition>()?;
+                    .cast_into::<NAPosition>()?;
                 if !na.borrow().is_gap {
                     break;
                 }
@@ -463,7 +466,7 @@ impl NAPosition {
 impl NAPosition {
     fn _min_pos_list(nas: &Bound<'_, PyList>) -> PyResult<i32> {
         for i in 0..nas.len() {
-            let na = nas.get_item(i)?.downcast_into::<NAPosition>()?;
+            let na = nas.get_item(i)?.cast_into::<NAPosition>()?;
             let r = na.borrow();
             if r.pos > 0 {
                 return Ok(r.pos);
@@ -475,7 +478,7 @@ impl NAPosition {
     fn _max_pos_list(nas: &Bound<'_, PyList>) -> PyResult<i32> {
         let len = nas.len();
         for i in (0..len).rev() {
-            let na = nas.get_item(i)?.downcast_into::<NAPosition>()?;
+            let na = nas.get_item(i)?.cast_into::<NAPosition>()?;
             let r = na.borrow();
             if r.pos > 0 {
                 return Ok(r.pos);
@@ -490,14 +493,14 @@ impl NAPosition {
         let len = nas.len();
         if first {
             for i in 0..len {
-                let na = nas.get_item(i)?.downcast_into::<NAPosition>()?;
+                let na = nas.get_item(i)?.cast_into::<NAPosition>()?;
                 if na.borrow().pos == pos {
                     return Ok(i as i32);
                 }
             }
         } else {
             for i in (0..len).rev() {
-                let na = nas.get_item(i)?.downcast_into::<NAPosition>()?;
+                let na = nas.get_item(i)?.cast_into::<NAPosition>()?;
                 if na.borrow().pos == pos {
                     return Ok(i as i32);
                 }
@@ -577,8 +580,8 @@ impl NAPositionList {
         }
     }
 
-    fn __getitem__(&self, py: Python<'_>, index: &Bound<'_, PyAny>) -> PyResult<PyObject> {
-        if let Ok(slice) = index.downcast::<PySlice>() {
+    fn __getitem__(&self, py: Python<'_>, index: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
+        if let Ok(slice) = index.cast::<PySlice>() {
             let range = slice.indices(self.nas.len() as isize)?;
             let nas = if range.step == 1 {
                 let start = range.start as usize;
@@ -663,7 +666,7 @@ impl NAPositionList {
         let nas = nas
             .iter()
             .map(|na| {
-                let na = na.downcast::<NAPosition>()?.borrow();
+                let na = na.cast::<NAPosition>()?.borrow();
                 Ok(Na { notation: na.notation as u8, pos: na.pos, flag: na.flag })
             })
             .collect::<PyResult<_>>()?;
@@ -677,35 +680,43 @@ impl NAPositionList {
 
     // -- Bulk read operations ------------------------------------------------
 
+    /// Number of gaps.
     fn count_gaps(&self) -> usize {
         self.nas.iter().filter(|na| is_gap_byte(na.notation)).count()
     }
 
+    /// Number of elements that are not gaps.
     fn count_nongaps(&self) -> usize {
         self.nas.len() - self.count_gaps()
     }
 
+    /// True if any element is a gap.
     fn any_has_gap(&self) -> bool {
         self.nas.iter().any(|na| is_gap_byte(na.notation))
     }
 
+    /// True if all elements are gaps.
     fn all_have_gap(&self) -> bool {
         self.nas.iter().all(|na| is_gap_byte(na.notation))
     }
 
+    /// True if any element has one of the flag bits.
     fn any_has_flag(&self, flag: i32) -> bool {
         self.nas.iter().any(|na| na.flag & flag != 0)
     }
 
+    /// True if every element has one of the flag bits.
     fn all_have_flag(&self, flag: i32) -> bool {
         self.nas.iter().all(|na| na.flag & flag != 0)
     }
 
+    /// The notations as bytes.
     fn as_bytes<'py>(&self, py: Python<'py>) -> Bound<'py, PyBytes> {
         let notations: Vec<u8> = self.nas.iter().map(|na| na.notation).collect();
         PyBytes::new(py, &notations)
     }
 
+    /// The notations as text.
     fn as_str(&self) -> String {
         self.nas.iter().map(|na| na.notation as char).collect()
     }
@@ -731,6 +742,7 @@ impl NAPositionList {
         NAPositionList { nas }
     }
 
+    /// Copy without gaps.
     fn remove_gaps(&self) -> NAPositionList {
         self.without(b"-.")
     }
@@ -772,19 +784,23 @@ impl NAPositionList {
 
     // -- Index operations ----------------------------------------------------
 
+    /// The first position, or -1 if there are only gaps.
     fn min_pos(&self) -> i32 {
         self.nas.iter().map(|na| na.pos).find(|&p| p > 0).unwrap_or(-1)
     }
 
+    /// The last position, or -1 if there are only gaps.
     fn max_pos(&self) -> i32 {
         self.nas.iter().rev().map(|na| na.pos).find(|&p| p > 0).unwrap_or(-1)
     }
 
+    /// Index of the first element in `start..stop` that is not a gap, or -1.
     #[pyo3(signature = (start=-1, stop=-1))]
     fn min_nongap_index(&self, start: i64, stop: i64) -> i64 {
         self.nongap_indices(start, stop).next().unwrap_or(-1)
     }
 
+    /// Index of the last element in `start..stop` that is not a gap, or -1.
     #[pyo3(signature = (start=-1, stop=-1))]
     fn max_nongap_index(&self, start: i64, stop: i64) -> i64 {
         self.nongap_indices(start, stop).next_back().unwrap_or(-1)
@@ -830,20 +846,24 @@ impl NAPositionList {
 // AAPosition (stub — all methods raise NotImplementedError)
 // ---------------------------------------------------------------------------
 
-/// Amino-acid position stub.
+/// One amino acid. No command uses it yet.
 #[pyclass(module = "postalign_rs")]
 #[derive(Debug)]
 pub struct AAPosition {
+    /// Letter, as its ASCII code.
     #[pyo3(get, set)]
     pub notation: i32,
+    /// Position in the sequence from 1, or -1 for a gap.
     #[pyo3(get, set)]
     pub pos: i32,
     #[pyo3(get, set)]
     pub flag: i32,
+    /// Whether it is `-` or `.`.
     #[pyo3(get)]
     pub is_gap: bool,
+    /// Anything that belongs to it, or `None`.
     #[pyo3(get, set)]
-    pub payload: Option<PyObject>,
+    pub payload: Option<Py<PyAny>>,
 }
 
 impl Clone for AAPosition {
@@ -862,7 +882,7 @@ impl Clone for AAPosition {
 impl AAPosition {
     #[new]
     #[pyo3(signature = (notation, pos, flag, payload=None))]
-    fn new(notation: i32, pos: i32, flag: i32, payload: Option<PyObject>) -> Self {
+    fn new(notation: i32, pos: i32, flag: i32, payload: Option<Py<PyAny>>) -> Self {
         AAPosition {
             notation,
             pos,
@@ -878,6 +898,7 @@ impl AAPosition {
         ))
     }
 
+    /// Create a list of gaps.
     #[classmethod]
     #[pyo3(signature = (gaplen,))]
     fn init_gaps(
@@ -890,12 +911,13 @@ impl AAPosition {
         ))
     }
 
+    /// Create a list from a byte sequence.
     #[classmethod]
     #[pyo3(signature = (seq_text, seq_payload=None))]
     fn init_from_bytes(
         _cls: &Bound<'_, pyo3::types::PyType>,
         seq_text: &[u8],
-        seq_payload: Option<Vec<PyObject>>,
+        seq_payload: Option<Vec<Py<PyAny>>>,
     ) -> PyResult<Vec<AAPosition>> {
         let _ = (seq_text, seq_payload);
         Err(pyo3::exceptions::PyNotImplementedError::new_err(
