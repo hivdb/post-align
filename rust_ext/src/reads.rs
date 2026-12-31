@@ -170,16 +170,16 @@ pub fn align_read(refseq: &[u8], pos: usize, cigar: &[(usize, u8)], seq: &[u8], 
 
 /// Columns of a SAM line: QNAME FLAG RNAME POS MAPQ CIGAR RNEXT PNEXT TLEN SEQ
 /// QUAL, and the tags.
-struct Record<'a> {
-    fields: [&'a [u8]; 11],
+pub struct Record<'a> {
+    pub fields: [&'a [u8]; 11],
     tags: &'a [u8],
-    pos: usize,
-    cigar: Cigar,
+    pub pos: usize,
+    pub cigar: Cigar,
 }
 
 /// Read a line. `None` if it is not an alignment with all columns, or if
 /// `is_wanted` refuses its CIGAR.
-fn parse_record(line: &[u8], is_wanted: impl Fn(&[u8]) -> bool) -> Option<Record<'_>> {
+pub fn parse_record(line: &[u8], is_wanted: impl Fn(&[u8]) -> bool) -> Option<Record<'_>> {
     let mut fields: [&[u8]; 11] = [b""; 11];
     let mut begin = 0;
     let mut ends = memchr_iter(b'\t', line).chain([line.len()]);
@@ -324,12 +324,31 @@ fn for_each_piece<T: Send>(
     }
 }
 
-/// Codon-align a SAM stream in parallel. Records keep their order.
-pub fn align_sam(
+/// Codon-align a SAM stream in parallel. Records keep their order. With
+/// `compare_reads`, the reads are also compared, see [`align_sam_together`].
+///
+/// `convert` gets the new text in pieces, in parallel, and `finish` gets the results
+/// in order.
+pub fn align_sam<T: Send>(
     input: impl BufRead,
-    mut output: impl Write,
     refseq: &[u8],
     steps: &[Params],
+    compare_reads: bool,
+    convert: impl Fn(Vec<u8>) -> T + Sync,
+    finish: impl FnMut(T) -> io::Result<()>,
+) -> io::Result<Stats> {
+    match compare_reads {
+        true => align_sam_together(input, refseq, steps, convert, finish),
+        false => align_sam_one_by_one(input, refseq, steps, convert, finish),
+    }
+}
+
+fn align_sam_one_by_one<T: Send>(
+    input: impl BufRead,
+    refseq: &[u8],
+    steps: &[Params],
+    convert: impl Fn(Vec<u8>) -> T + Sync,
+    mut finish: impl FnMut(T) -> io::Result<()>,
 ) -> io::Result<Stats> {
     let mut stats = Stats::default();
     for_each_piece(
@@ -338,14 +357,13 @@ pub fn align_sam(
             let mut out = Vec::with_capacity(size + 1024);
             let mut stats = Stats::default();
             lines.for_each(|line| align_line(line, refseq, steps, &mut out, &mut stats));
-            (out, stats)
+            (convert(out), stats)
         },
-        |(text, part)| {
+        |(result, part)| {
             stats.add(part);
-            output.write_all(&text)
+            finish(result)
         },
     )?;
-    output.flush()?;
     Ok(stats)
 }
 
@@ -424,11 +442,12 @@ fn align_and_count(
 /// Codon-align each read like [`align_sam`], then align the reads to the haplotypes
 /// that they have in common, see [`haplotypes`](crate::haplotypes). The reads wait in
 /// a compressed temporary file, because all of them are needed first.
-pub fn align_sam_together(
+fn align_sam_together<T: Send>(
     input: impl BufRead,
-    mut output: impl Write,
     refseq: &[u8],
     steps: &[Params],
+    convert: impl Fn(Vec<u8>) -> T + Sync,
+    mut finish: impl FnMut(T) -> io::Result<()>,
 ) -> io::Result<Stats> {
     let (aligned, (counts, mut stats)) = Spool::new(|file| align_and_count(input, file, refseq, steps))?;
     let mut common = counts.common();
@@ -458,14 +477,13 @@ pub fn align_sam_together(
             let mut out = Vec::with_capacity(size + 1024);
             let mut stats = Stats::default();
             lines.for_each(|line| align_to_haplotypes(line, refseq, &aligner, &mut out, &mut stats));
-            (out, stats)
+            (convert(out), stats)
         },
-        |(text, part)| {
+        |(result, part)| {
             stats.add(part);
-            output.write_all(&text)
+            finish(result)
         },
     )?;
-    output.flush()?;
     Ok(stats)
 }
 
@@ -489,7 +507,7 @@ mod tests {
 
     fn sam(line: &str) -> (String, Stats) {
         let mut out = Vec::new();
-        let stats = align_sam(line.as_bytes(), &mut out, REF, &[step(24)]).unwrap();
+        let stats = align_sam(line.as_bytes(), REF, &[step(24)], false, |text| text, |text| out.write_all(&text)).unwrap();
         (String::from_utf8(out).unwrap(), stats)
     }
 

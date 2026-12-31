@@ -5,7 +5,7 @@ preceding ``codon-alignment`` steps are the ones used for complete sequences,
 but the whole pipeline runs in Rust and never creates Python objects per read.
 """
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from typing import TextIO
 
 import click
@@ -16,23 +16,46 @@ from ..models import Message, NAPosition, RefSeqPair
 from ..parsers import fasta
 from ..processor import CodonAlignmentParams, Processor, output_processor
 
+# name, and first and last position of each range
+Region = tuple[str, list[tuple[int, int]]]
+
 
 class SamProcessor(Processor[Iterable[str]]):
-    """Output processor that also carries the number of threads."""
+    """Output processor that also carries the options for short reads."""
 
     threads: int
     keep_frameshifts: bool
     compare_reads: bool
+    # genes and untranslated regions of a CodFreq file, None to write SAM
+    codfreq: tuple[list[Region], list[Region]] | None
 
 
-@cli.command('save-sam')
-@click.option(
+def make_sam_processor(
+    command_name: str,
+    threads: int,
+    keep_frameshifts: bool,
+    compare_reads: bool,
+    codfreq: tuple[list[Region], list[Region]] | None = None,
+) -> SamProcessor:
+    @output_processor(command_name)
+    def processor(iterator: Iterable[RefSeqPair], messages: list[Message]) -> Iterable[str]:
+        raise click.ClickException(f"{command_name} only works with -f/--alignment-format 'SAM'")
+
+    sam_processor = SamProcessor(processor.command_name, True, processor._processor)
+    sam_processor.threads = threads
+    sam_processor.keep_frameshifts = keep_frameshifts
+    sam_processor.compare_reads = compare_reads
+    sam_processor.codfreq = codfreq
+    return sam_processor
+
+
+THREADS = click.option(
     '--threads',
     type=click.IntRange(min=0),
     default=0,
     help='Number of threads, 0 (default) for all CPU cores',
 )
-@click.option(
+KEEP_FRAMESHIFTS = click.option(
     '--keep-frameshifts/--merge-frameshifts',
     default=False,
     show_default=True,
@@ -41,7 +64,7 @@ class SamProcessor(Processor[Iterable[str]]):
         'merging the insertion and deletion errors of a read creates false mutations'
     ),
 )
-@click.option(
+COMPARE_READS = click.option(
     '--compare-reads/--no-compare-reads',
     default=False,
     show_default=True,
@@ -51,18 +74,18 @@ class SamProcessor(Processor[Iterable[str]]):
         'Needs a temporary file'
     ),
 )
+
+
+def sam_options(command: Callable[..., Processor[Iterable[str]]]) -> Callable[..., Processor[Iterable[str]]]:
+    """Add the options that the output commands for short reads share"""
+    return THREADS(KEEP_FRAMESHIFTS(COMPARE_READS(command)))
+
+
+@cli.command('save-sam')
+@sam_options
 def save_sam(threads: int, keep_frameshifts: bool, compare_reads: bool) -> Processor[Iterable[str]]:
     """Save codon-aligned short reads as a SAM file (requires -f SAM)"""
-
-    @output_processor('save-sam')
-    def processor(iterator: Iterable[RefSeqPair], messages: list[Message]) -> Iterable[str]:
-        raise click.ClickException("save-sam only works with -f/--alignment-format 'SAM'")
-
-    sam_processor = SamProcessor(processor.command_name, True, processor._processor)
-    sam_processor.threads = threads
-    sam_processor.keep_frameshifts = keep_frameshifts
-    sam_processor.compare_reads = compare_reads
-    return sam_processor
+    return make_sam_processor('save-sam', threads, keep_frameshifts, compare_reads)
 
 
 def process_sam(
@@ -75,7 +98,7 @@ def process_sam(
     """Apply the ``codon-alignment`` steps of *processors* to every read."""
     last_processor = processors[-1]
     if not isinstance(last_processor, SamProcessor):
-        raise click.ClickException("alignment format 'SAM' must be saved with save-sam")
+        raise click.ClickException("alignment format 'SAM' must be saved with save-sam or save-codfreq")
 
     refseq: bytes = next(fasta.load(reference, NAPosition, remove_gaps=True)).seqtext_as_str.encode('ASCII')
     steps: list[CodonAlignmentParams] = []
@@ -94,6 +117,7 @@ def process_sam(
         last_processor.threads,
         last_processor.keep_frameshifts,
         last_processor.compare_reads,
+        last_processor.codfreq,
     )
     if verbose:
         click.echo(f'{reads} reads, {gapped} with gaps, {changed} realigned', err=True)

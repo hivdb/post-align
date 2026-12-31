@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.0
+
+### Added
+
+- `save-codfreq` counts the codons of the reads in a SAM file (`-f SAM`) and writes a
+  CodFreq file: `--gene` for the genes, and `--untranslated` for regions whose consensus
+  sequence is wanted. It has the options of `save-sam`, and it does in Rust what codfreq
+  did in Python, with the same results.
+
 ## 0.2.1
 
 ### Added

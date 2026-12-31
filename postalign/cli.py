@@ -174,8 +174,8 @@ def process_pipeline(
         process_sam(processors, input_alignment, output, reference, verbose)
         return
 
-    if any(processor.command_name == 'save-sam' for processor in processors):
-        raise click.ClickException("save-sam only works with -f/--alignment-format 'SAM'")
+    if processors[-1].command_name in ('save-sam', 'save-codfreq'):
+        raise click.ClickException(f"{processors[-1].command_name} only works with -f/--alignment-format 'SAM'")
 
     if isinstance(reference, str):
         if alignment_format == 'MSA':

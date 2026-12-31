@@ -1,6 +1,7 @@
 //! postalign_rs: Rust core of post-align, exposed to Python with PyO3.
 
 mod core;
+mod counting;
 mod gaps;
 mod haplotypes;
 mod position;
@@ -9,12 +10,13 @@ mod report;
 mod scoring;
 
 use std::fs::File;
-use std::io::{BufReader, BufWriter};
+use std::io::{BufReader, BufWriter, Write};
 
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 
 use crate::core::{Params, PlacementScore};
+use crate::counting::{CodFreq, Region};
 use crate::position::NAPositionList;
 
 const REFGAP: i32 = 1;
@@ -106,14 +108,20 @@ fn open_duplicate(py: Python<'_>, fd: i32) -> PyResult<File> {
     Ok(unsafe { BorrowedHandle::borrow_raw(handle as RawHandle) }.try_clone_to_owned()?.into())
 }
 
+/// Name and `(start, end)` ranges of a gene or region.
+type RegionTuple = (String, Vec<(usize, usize)>);
+
 /// Codon-align a SAM stream between two open file descriptors.
 ///
 /// `steps` are `(min_gap_distance, window_size, gap_placement_score, ref_start,
 /// ref_end)` tuples, applied in order. Uses all cores if `threads` is 0.
 /// `keep_frameshifts` leaves gaps that are not whole codons in place.
 /// `compare_reads` aligns the reads to the haplotypes they have in common, see `haplotypes.rs`.
+/// With `codfreq`, the output is a CodFreq file instead of SAM. It is a tuple of the
+/// genes and the untranslated regions to write.
 /// Returns the numbers of reads, reads with gaps, and changed reads.
 #[pyfunction]
+#[pyo3(signature = (input_fd, output_fd, refseq, steps, threads, keep_frameshifts, compare_reads, codfreq))]
 #[allow(clippy::too_many_arguments)]
 fn codon_align_sam(
     py: Python<'_>,
@@ -124,6 +132,7 @@ fn codon_align_sam(
     threads: usize,
     keep_frameshifts: bool,
     compare_reads: bool,
+    codfreq: Option<(Vec<RegionTuple>, Vec<RegionTuple>)>,
 ) -> PyResult<(usize, usize, usize)> {
     let steps = steps
         .iter()
@@ -133,15 +142,38 @@ fn codon_align_sam(
         })
         .collect::<PyResult<Vec<_>>>()?;
     let input = BufReader::new(open_duplicate(py, input_fd)?);
-    let output = BufWriter::new(open_duplicate(py, output_fd)?);
+    let mut output = BufWriter::new(open_duplicate(py, output_fd)?);
     let pool = rayon::ThreadPoolBuilder::new()
         .num_threads(threads)
         .build()
         .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(e.to_string()))?;
+    let to_regions = |tuples: Vec<RegionTuple>| -> Vec<Region> {
+        tuples.into_iter().map(|(name, ranges)| Region { name, ranges }).collect()
+    };
+    let codfreq = codfreq.map(|(genes, untranslated)| (to_regions(genes), to_regions(untranslated)));
     let stats = py.allow_threads(|| {
-        pool.install(|| match compare_reads {
-            true => reads::align_sam_together(input, output, refseq, &steps),
-            false => reads::align_sam(input, output, refseq, &steps),
+        pool.install(|| match &codfreq {
+            None => {
+                let write = |text: Vec<u8>| output.write_all(&text);
+                let stats = reads::align_sam(input, refseq, &steps, compare_reads, |text| text, write)?;
+                output.flush()?;
+                Ok::<_, std::io::Error>(stats)
+            }
+            Some((genes, untranslated)) => {
+                let mut total = CodFreq::new(genes, untranslated);
+                let count = |text: Vec<u8>| {
+                    let mut part = CodFreq::new(genes, untranslated);
+                    part.count(&text);
+                    part
+                };
+                let merge = |part| {
+                    total.merge(part);
+                    Ok(())
+                };
+                let stats = reads::align_sam(input, refseq, &steps, compare_reads, count, merge)?;
+                total.write(refseq, &steps, output)?;
+                Ok(stats)
+            }
         })
     })?;
     Ok((stats.reads, stats.gapped, stats.changed))
