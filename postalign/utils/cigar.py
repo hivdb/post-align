@@ -28,7 +28,7 @@ def _get_alignment(
             aligned_seq.extend(seq[seq_offset : seq_offset + num])
             seq_offset += num
     if len(aligned_refseq) != len(aligned_seq):
-        raise ValueError(f'Unmatched alignment length: {aligned_refseq.as_str()!r} and {aligned_seq.as_str()!r}')
+        raise ValueError(f'it needs more bases than there are ({len(aligned_refseq)} and {len(aligned_seq)} columns)')
 
     return aligned_refseq, aligned_seq
 

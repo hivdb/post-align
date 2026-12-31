@@ -19,7 +19,7 @@ def test_alignment(deletion: str) -> None:
 
 
 def test_cigar_beyond_the_sequence() -> None:
-    with pytest.raises(ValueError, match='Unmatched alignment length'):
+    with pytest.raises(ValueError, match='it needs more bases than there are'):
         align(CIGAR(0, 1, '12M'))
 
 

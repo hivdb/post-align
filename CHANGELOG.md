@@ -12,9 +12,9 @@ Input files of other programs than minimap2 were hardly tested before. Now the o
 ### Fixed
 
 - `-f PAF` works with files of real programs: sequences are found by name, not only by
-  number, `=` and `X` in the CIGAR count as aligned, and alignments to other
-  references are ignored. A file without CIGAR (`cg` tag), or one that does not fit the
-  sequences, gives a clear message.
+  number, and several can have the same name. `=` and `X` in the CIGAR count as aligned, and
+  alignments to other references are ignored. A file without CIGAR (`cg` tag), or one that
+  does not fit the sequences, gives a clear message.
 - `-f MSA`: columns where both sequences have a gap no longer give false insertions in
   `save-json`. Rows of different length and empty files give a message, instead of a wrong
   result.

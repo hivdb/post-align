@@ -2,7 +2,8 @@
 
 from collections import Counter, defaultdict
 from collections.abc import Iterable
-from typing import TextIO
+from operator import eq
+from typing import NamedTuple, TextIO
 
 import click
 from pafpy import MalformattedRecord, PafRecord, Strand  # type: ignore
@@ -65,7 +66,18 @@ def insert_unaligned_region(
 Alignment = tuple[int, int, int, int, str]
 
 
-def load_records(paffp: TextIO, refname: str) -> dict[str, set[Alignment]]:
+class Record(NamedTuple):
+    """A line of a PAF file."""
+
+    alignment: Alignment
+    #: length of the whole sequence
+    seq_size: int
+    #: number of bases that are the same as in the reference
+    num_matches: int
+    is_secondary: bool
+
+
+def load_records(paffp: TextIO, refname: str) -> dict[str, list[Record]]:
     """Read the alignments of a PAF file by sequence name, except those of the reverse strand.
 
     :param paffp: the PAF file
@@ -74,7 +86,7 @@ def load_records(paffp: TextIO, refname: str) -> dict[str, set[Alignment]]:
     :raises click.ClickException: if a line is not PAF, if it has no CIGAR, or if none of
         several references is *refname*
     """
-    lookup: dict[str, dict[str, set[Alignment]]] = defaultdict(lambda: defaultdict(set))
+    lookup: dict[str, dict[str, list[Record]]] = defaultdict(lambda: defaultdict(list))
     for lineno, line in enumerate(paffp, 1):
         if not line.strip():
             continue
@@ -85,37 +97,147 @@ def load_records(paffp: TextIO, refname: str) -> dict[str, set[Alignment]]:
         if pafrec.strand == Strand.Unmapped:
             continue
         # also a sequence with only reverse alignments is a known one
-        alignments: set[Alignment] = lookup[pafrec.tname][pafrec.qname]
+        found: list[Record] = lookup[pafrec.tname][pafrec.qname]
         if pafrec.strand == Strand.Reverse:
             continue
         if 'cg' not in (pafrec.tags or {}):
             raise click.ClickException(
                 f'Line {lineno} of the alignment file has no "cg" tag; use option -c of minimap2 to add it'
             )
-        alignments.add((pafrec.tstart, pafrec.tend, pafrec.qstart, pafrec.qend, pafrec.tags['cg'].value))
+        alignment = (pafrec.tstart, pafrec.tend, pafrec.qstart, pafrec.qend, pafrec.tags['cg'].value)
+        is_secondary = 'tp' in pafrec.tags and pafrec.tags['tp'].value in 'Ss'
+        found.append(Record(alignment, pafrec.qlen, pafrec.mlen, is_secondary))
     if len(lookup) > 1 and refname not in lookup:
         raise click.ClickException(f'The PAF file has {len(lookup)} references, and none of them is {refname!r}')
     return dict(next(iter(lookup.values())) if len(lookup) == 1 else lookup[refname])
 
 
-def match_names(seqs: list[Sequence], records: dict[str, set[Alignment]]) -> list[str]:
-    """Find out how the PAF file names each sequence: by its name, or by its number in the file.
+def count_matches(refseq: Sequence, seq: Sequence, alignment: Alignment) -> int:
+    """Count the bases that are the same as in the reference.
 
+    :param refseq: the reference
+    :param seq: the sequence without gaps
+    :param alignment: how they are aligned
+    :returns: the number of bases, or -1 if the alignment does not fit the sequences
+    """
+    ref_start, _, seq_start, _, cigar_text = alignment
+    try:
+        reftext, seqtext = CIGAR(ref_start, seq_start, cigar_text).get_alignment(refseq.nas, seq.nas)
+    except ValueError:
+        return -1
+    return sum(map(eq, reftext.as_bytes().upper(), seqtext.as_bytes().upper()))
+
+
+def is_overlapping(record: Record, other: Record) -> bool:
+    """Tell if two alignments share more than half of the bases of the shorter one."""
+    (_, _, start1, end1, _), (_, _, start2, end2, _) = record.alignment, other.alignment
+    return 2 * (min(end1, end2) - max(start1, start2)) > min(end1 - start1, end2 - start2)
+
+
+def follow_order(records: list[Record], candidates: list[list[int]], num_seqs: int) -> list[int] | None:
+    """Choose a sequence for each alignment, if both are in the same order.
+
+    Of all choices, take the one with the fewest sequences without an alignment, and with the
+    fewest bases that are aligned again.
+
+    :param records: alignments
+    :param candidates: for each alignment, the sequences that it can belong to, in their order
+    :param num_seqs: number of sequences
+    :returns: the sequence of each alignment, or ``None`` if the order is not the same
+    """
+    # for each sequence that the alignment can belong to: the lowest cost, and the sequence before
+    steps: list[dict[int, tuple[int, int]]] = []
+    costs: dict[int, tuple[int, int]] = {-1: (0, -1)}
+    for i, (record, indices) in enumerate(zip(records, candidates, strict=True)):
+        repeats = i > 0 and not record.is_secondary and is_overlapping(record, records[i - 1])
+        earlier = sorted(costs, reverse=True)
+        best: tuple[int, int] | None = None  # cost without the sequences left out after it
+        new_costs: dict[int, tuple[int, int]] = {}
+        for idx in indices:
+            while earlier and earlier[-1] < idx:
+                prev = earlier.pop()
+                option = (costs[prev][0] - prev - 1, prev)
+                best = option if best is None else min(best, option)
+            options = [(best[0] + idx, best[1])] if best else []
+            if idx in costs:
+                options.append((costs[idx][0] + repeats, idx))
+            if options:
+                new_costs[idx] = min(options)
+        if not new_costs:
+            return None
+        steps.append(new_costs)
+        costs = new_costs
+    choice = min(costs, key=lambda idx: (costs[idx][0] + num_seqs - 1 - idx, idx))
+    choices: list[int] = []
+    for step in reversed(steps):
+        choices.append(choice)
+        choice = step[choice][1]
+    return choices[::-1]
+
+
+def share_records(refseq: Sequence, seqs: list[Sequence], records: list[Record]) -> list[set[Alignment]]:
+    """Find out which alignment is of which sequence, if the sequences have the same name.
+
+    An alignment can only belong to a sequence that has the length and the number of matches in
+    the PAF file. If there are several, the order of the file tells which one: aligners keep the
+    order of the sequences, but a sequence can have several alignments, or none.
+
+    :param refseq: the reference
+    :param seqs: sequences with the same name
+    :param records: alignments with that name, in the order of the file
+    :returns: alignments of each sequence
+    :raises click.ClickException: if it cannot be found out
+    """
+    name: str = seqs[0].header
+    candidates: list[list[int]] = []
+    for record in records:
+        distances: dict[int, int] = {}
+        for idx, seq in enumerate(seqs):
+            if len(seq) == record.seq_size:
+                num_matches = count_matches(refseq, seq, record.alignment)
+                if num_matches >= 0:
+                    distances[idx] = abs(num_matches - record.num_matches)
+        if not distances:
+            raise click.ClickException(f'An alignment of {name!r} fits none of the sequences with this name')
+        best = min(distances.values())
+        candidates.append([idx for idx, distance in distances.items() if distance == best])
+
+    choices: list[int] | None = follow_order(records, candidates, len(seqs))
+    if choices is None:
+        # the file is sorted in another way
+        if any(len(indices) > 1 for indices in candidates):
+            raise click.ClickException(
+                f'{len(seqs)} sequences have the name {name!r}, and the PAF file is not in their order; '
+                'use different names, or do not sort the file'
+            )
+        choices = [idx for (idx,) in candidates]
+    results: list[set[Alignment]] = [set() for _ in seqs]
+    for idx, record in zip(choices, records, strict=True):
+        results[idx].add(record.alignment)
+    return results
+
+
+def match_records(refseq: Sequence, seqs: list[Sequence], records: dict[str, list[Record]]) -> list[set[Alignment]]:
+    """Find the alignments of each sequence, by its name or by its number in the file.
+
+    :param refseq: the reference
     :param seqs: sequences prior to the alignment
     :param records: alignments by the name in the PAF file
-    :returns: name in the PAF file of each sequence
+    :returns: alignments of each sequence
     :raises click.ClickException: if the names do not fit
     """
     names: list[str] = [seq.header.split(maxsplit=1)[0] for seq in seqs]
-    if not records or not records.keys().isdisjoint(names):
-        repeated: set[str] = {name for name, count in Counter(names).items() if count > 1 and name in records}
-        if repeated:
-            raise click.ClickException(f'More than one sequence has the name {min(repeated)!r}')
-        return names
-    numbers: list[str] = [str(seq.seqid) for seq in seqs]
-    if records.keys() <= set(numbers):
-        return numbers
-    raise click.ClickException('The PAF file has none of the sequences given with -p/--seqs-prior-alignment')
+    if records and records.keys().isdisjoint(names):
+        names = [str(seq.seqid) for seq in seqs]
+        if not records.keys() <= set(names):
+            raise click.ClickException('The PAF file has none of the sequences given with -p/--seqs-prior-alignment')
+    results: list[set[Alignment]] = [{record.alignment for record in records.get(name, [])} for name in names]
+    for repeated in [name for name, count in Counter(names).items() if count > 1 and name in records]:
+        indices = [idx for idx, name in enumerate(names) if name == repeated]
+        shared = share_records(refseq, [seqs[idx] for idx in indices], records[repeated])
+        for idx, alignments in zip(indices, shared, strict=True):
+            results[idx] = alignments
+    return results
 
 
 def range_mask(start: int, end: int) -> int:
@@ -153,9 +275,9 @@ def load(
     refseq: Sequence = fasta.load_first(reference, seqtype)
     seqs: list[Sequence] = list(fasta.load(seqs_prior_alignment, seqtype, remove_gaps=True))
 
-    records: dict[str, set[Alignment]] = load_records(paffp, refseq.header)
-    for name, seq in zip(match_names(seqs, records), seqs, strict=True):
-        pafs: set[Alignment] = records.get(name, set())
+    pafs: set[Alignment]
+    records: dict[str, list[Record]] = load_records(paffp, refseq.header)
+    for seq, pafs in zip(seqs, match_records(refseq, seqs, records), strict=True):
         if not pafs:
             # not aligned, or only to the reverse strand
             yield (
@@ -238,7 +360,7 @@ def load(
             try:
                 reftext, seqtext = cigar_obj.get_alignment(orig_reftext, orig_seqtext)
             except ValueError as exc:
-                raise click.ClickException(f'The alignment of {name!r} does not fit the sequence: {exc}') from exc
+                raise click.ClickException(f'The alignment of {seq.header!r} does not fit the sequence: {exc}') from exc
 
             if is_shrunken:
                 seq_end = seq_start + seqtext.count_nongaps()

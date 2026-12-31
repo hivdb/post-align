@@ -1,10 +1,13 @@
 import io
+import itertools
+import lzma
 
 import click
 import pytest
 
 from postalign.models import Message, NAPosition
 from postalign.parsers import paf
+from tests.regression import common
 
 REF = 'ATGGCTTGGAAACATCCC'
 SEQ = 'ATGGCTAAACATCCC'
@@ -67,6 +70,85 @@ def test_errors(records: str, message: str) -> None:
         load(records)
 
 
-def test_repeated_name() -> None:
-    with pytest.raises(click.ClickException, match="More than one sequence has the name 'first'"):
-        load(record('first'), SEQS + '>first\nACGT\n')
+# the same name three times: a deletion, two mismatches, and the reference itself
+SAME = [SEQ, 'ATGGCTTGGTTACATCCC', REF]
+SAME_SEQS = ''.join(f'>same {i}\n{seq}\n' for i, seq in enumerate(SAME))
+SAME_RECORDS = [
+    record('same'),
+    record('same', size=18, tags='cg:Z:18M').replace('\t15\t18\t60', '\t16\t18\t60'),
+    record('same', size=18, tags='cg:Z:18M').replace('\t15\t18\t60', '\t18\t18\t60'),
+]
+
+
+@pytest.mark.parametrize('order', list(itertools.permutations(range(3))))
+def test_repeated_names(order: tuple[int, ...]) -> None:
+    """The order of the lines does not matter, and any of the sequences can be missing"""
+    expected = [ALIGNED, *SAME[1:]]
+    assert load(''.join(SAME_RECORDS[i] for i in order), SAME_SEQS) == expected
+    for size in (1, 2):
+        kept = order[:size]
+        texts = load(''.join(SAME_RECORDS[i] for i in kept), SAME_SEQS)
+        assert texts == [text if i in kept else '' for i, text in enumerate(expected)]
+
+
+def part(start: int, end: int, *, kind: str = 'P', matches: int | None = None) -> str:
+    """A line for a part of the reference that is not changed"""
+    size = end - start
+    where = f'{start}\t{end}\t{matches or size}\t{size}'
+    return f'same\t18\t{start}\t{end}\t+\tref\t18\t{where}\t60\ttp:A:{kind}\tcg:Z:{size}M\n'
+
+
+def alignments_of(records: str, seqs: list[str]) -> list[str]:
+    """Return the last step of each sequence, with its alignments"""
+    text = ''.join(f'>same\n{seq}\n' for seq in seqs)
+    files = [io.StringIO(text) for text in (records, text, f'>ref\n{REF}\n')]
+    return [seq.modifiers.last_modifier.text for _, seq in paf.load(*files, NAPosition, [])]
+
+
+def test_equal_sequences_get_a_copy_each() -> None:
+    lines = [part(0, 9), part(9, 18), part(0, 6, kind='S')]
+    first, second = alignments_of(''.join(lines * 2), [REF, REF])
+    assert first == second != 'error()'
+    assert '9,18,9M' in first
+    # only one of them is aligned
+    assert alignments_of(part(0, 18), [REF, REF]) == ['paf(0,18,18M)', 'error()']
+
+
+def test_part_that_is_the_same_in_two_sequences() -> None:
+    """The short line fits both, but the first sequence has a longer alignment there"""
+    other = REF[:9] + 'CCCGGGTTT'
+    assert alignments_of(part(0, 9) + part(0, 18), [other, REF]) == ['paf(0,9,9M)', 'paf(0,18,18M)']
+    assert alignments_of(part(0, 18) + part(0, 9), [REF, other]) == ['paf(0,18,18M)', 'paf(0,9,9M)']
+
+
+def test_repeated_names_in_a_sorted_file() -> None:
+    with pytest.raises(click.ClickException, match="3 sequences have the name 'same', and the PAF file is not in"):
+        alignments_of(part(0, 18) + part(0, 9, matches=1), ['CCCGGGTTTAAACATCCC', REF, REF])
+
+
+def test_repeated_name_without_a_fitting_sequence() -> None:
+    message = "An alignment of 'same' fits none of the sequences with this name"
+    for line in (record('same', size=17), record('same', tags='cg:Z:30M')):
+        with pytest.raises(click.ClickException, match=message):
+            load(line, SAME_SEQS)
+
+
+@pytest.mark.parametrize('name', ['hiv1_indel', 'hiv1_pol'])
+def test_public_sequences_with_the_same_name(name: str) -> None:
+    """The result is the same as with different names"""
+    texts = [
+        lzma.decompress((common.DATA / f'{name}.{suffix}.xz').read_bytes()).decode() for suffix in ('paf', 'fasta')
+    ]
+    lines, seqs = texts[0].splitlines(), texts[1].split('>')[1:]
+    seqs = [seq.split('\n', 1)[1] for seq in seqs]
+    ref = (common.DATA / 'hiv1.reference.fasta').read_text()
+
+    def load_named(records: list[str], names: list[str]) -> list[str]:
+        fasta = ''.join(f'>{name}\n{seq}\n' for name, seq in zip(names, seqs, strict=True))
+        files = [io.StringIO(text) for text in ('\n'.join(records), fasta, ref)]
+        return [seq.seqtext_as_str for _, seq in paf.load(*files, NAPosition, [])]
+
+    expected = load_named(lines, [f'{idx} name' for idx in range(1, len(seqs) + 1)])
+    renamed = ['same\t' + line.split('\t', 1)[1] for line in lines]
+    assert load_named(renamed, ['same'] * len(seqs)) == expected
+    assert len(set(expected)) > len(seqs) / 2
