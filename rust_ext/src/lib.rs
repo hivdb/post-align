@@ -10,7 +10,7 @@ mod report;
 mod scoring;
 
 use std::fs::File;
-use std::io::{BufReader, BufWriter, Read, Write};
+use std::io::{BufRead, BufReader, BufWriter, Read, Write};
 
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
@@ -148,6 +148,9 @@ fn codon_align_sam(
     let mut input = BufReader::new(open_duplicate(py, input_fd)?);
     let header = py.detach(|| reads::read_header(&mut input))?;
     let reference = Reference::new(refseq, refname, &header).map_err(PyValueError::new_err)?;
+    if reads::is_other_format(py.detach(|| input.fill_buf())?) {
+        return Err(PyValueError::new_err("The input is not SAM"));
+    }
     let input = header.chain(input);
     let mut output = BufWriter::new(open_duplicate(py, output_fd)?);
     let pool = rayon::ThreadPoolBuilder::new()

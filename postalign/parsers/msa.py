@@ -4,10 +4,9 @@ from collections.abc import Generator, Iterable
 from itertools import tee
 from typing import TextIO
 
-import click
-
 from ..models import Position, RefSeqPair, Sequence
 from . import fasta
+from .errors import InputError
 
 
 def load(msafp: TextIO, reference: str, seqtype: type[Position]) -> Generator[RefSeqPair, None, None]:
@@ -17,7 +16,7 @@ def load(msafp: TextIO, reference: str, seqtype: type[Position]) -> Generator[Re
     :param reference: name of the reference row, or an empty text for the first row
     :param seqtype: type of the positions, ``NAPosition``
     :returns: pairs of the reference and a sequence
-    :raises click.ClickException: if there is no such row, or if rows differ in length
+    :raises InputError: if there is no such row, or if rows differ in length
     """
     ref_finder: Iterable[Sequence]
     sequences: Iterable[Sequence] = fasta.load(msafp, seqtype)
@@ -27,19 +26,20 @@ def load(msafp: TextIO, reference: str, seqtype: type[Position]) -> Generator[Re
         try:
             refseq = next(ref for ref in ref_finder if ref.header == reference)
         except StopIteration:
-            raise click.ClickException(f'Unable to locate reference {reference!r} (--reference)') from None
+            raise InputError('MSA', f'The file has no sequence with the name of the reference, {reference!r}') from None
     else:
         try:
             refseq = next(iter(ref_finder))
         except StopIteration:
-            raise click.ClickException('The alignment file has no sequence') from None
+            raise InputError('MSA', 'The alignment file has no sequence') from None
 
     for seq in sequences:
         if seq is refseq:
             continue
         if len(seq) != len(refseq):
-            raise click.ClickException(
+            raise InputError(
+                'MSA',
                 f'{seq.header!r} is not aligned to the reference {refseq.header!r}: it has {len(seq)} columns '
-                f'(only letters of nucleotides, "-" and "." count) instead of {len(refseq)}'
+                f'(only letters of nucleotides, "-" and "." count) instead of {len(refseq)}',
             )
         yield refseq, seq

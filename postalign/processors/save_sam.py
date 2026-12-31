@@ -14,6 +14,7 @@ import postalign_rs
 from ..cli import cli
 from ..models import Message, NAPosition, RefSeqPair, Sequence
 from ..parsers import fasta
+from ..parsers.errors import InputError
 from ..processor import CodonAlignmentParams, Processor, output_processor
 
 # name, and first and last position of each range
@@ -133,6 +134,6 @@ def process_sam(
             last_processor.codfreq,
         )
     except ValueError as exc:
-        raise click.ClickException(str(exc)) from exc
+        raise InputError('SAM', str(exc)) from exc
     if verbose:
         click.echo(f'{reads} reads, {gapped} with gaps, {changed} realigned', err=True)

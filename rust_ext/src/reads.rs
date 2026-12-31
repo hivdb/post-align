@@ -252,12 +252,12 @@ impl<'a> Reference<'a> {
             [] => return Ok(Reference { seq, name: None }),
             [only] => only,
             _ => *references.iter().find(|one| one.0 == name).ok_or_else(|| {
-                format!("the SAM file has {} references, and none of them is {:?}", references.len(), text(name))
+                format!("The SAM file has {} references, and none of them is {:?}", references.len(), text(name))
             })?,
         };
         if text(found.1).parse().is_ok_and(|size: usize| size != seq.len()) {
             let (name, size) = (text(found.0), text(found.1));
-            return Err(format!("{name:?} has {size} bases in the SAM file, but the reference has {}", seq.len()));
+            return Err(format!("The reference {name:?} has {size} bases in the SAM file, but {} in the FASTA file", seq.len()));
         }
         Ok(Reference { seq, name: (references.len() > 1).then_some(name) })
     }
@@ -286,6 +286,16 @@ pub fn read_header(input: &mut impl BufRead) -> io::Result<Vec<u8>> {
         input.read_until(b'\n', &mut header)?;
     }
     Ok(header)
+}
+
+/// Tell if the text after the header cannot be SAM, such as FASTA, FASTQ or a BAM file.
+///
+/// `text` is the begin of it, or empty if there are no reads.
+pub fn is_other_format(text: &[u8]) -> bool {
+    let line_end = memchr::memchr(b'\n', text);
+    let line = &text[..line_end.unwrap_or(text.len())];
+    let num_fields = line.split(|&b| b == b'\t').count();
+    text.starts_with(b"\x1f\x8b") || text.starts_with(b">") || (line_end.is_some() && !line.is_empty() && num_fields < 11)
 }
 
 /// Rewrite one SAM line (without line end) into `out`.

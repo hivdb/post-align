@@ -1,6 +1,7 @@
 """Alignments of programs other than minimap2, see ``tests/regression/aligner_sets.py``."""
 
 import csv
+import gzip
 import json
 import lzma
 import re
@@ -12,6 +13,7 @@ import pytest
 from postalign.entry import cli
 from postalign.models import NAPosition
 from postalign.parsers import fasta
+from postalign.parsers.errors import InputError
 from tests.regression import aligner_sets, common
 
 SAMS = aligner_sets.load()
@@ -150,12 +152,24 @@ def test_one_reference_can_have_another_name(tmp_path: Path) -> None:
     ('header', 'message'),
     [
         ('@SQ\tSN:a\tLN:30\n@SQ\tSN:b\tLN:30\n', 'has 2 references, and none of them is "gene"'),
-        ('@SQ\tSN:a\tLN:31\n', '"a" has 31 bases in the SAM file, but the reference has 30'),
+        ('@SQ\tSN:a\tLN:31\n', '"a" has 31 bases in the SAM file, but 30 in the FASTA file'),
     ],
 )
 def test_wrong_reference(tmp_path: Path, header: str, message: str) -> None:
-    with pytest.raises(Exception, match=message):
+    with pytest.raises(InputError, match=message) as error:
         run_gene(tmp_path, header, 'save-sam')
+    assert '-f SAM needs:\n  -i  SAM file (text, not BAM)' in error.value.message
+
+
+@pytest.mark.parametrize('text', ['>a\nACGT\n', '@name\nACGT\n+\nIIII\n', 'a\t1\t2\n'])
+def test_input_that_is_not_sam(tmp_path: Path, text: str) -> None:
+    with pytest.raises(InputError, match='The input is not SAM'):
+        run_gene(tmp_path, text, 'save-sam')
+
+
+def test_no_reads(tmp_path: Path) -> None:
+    for text in ('', '@SQ\tSN:gene\tLN:30\n'):
+        assert run_gene(tmp_path, text, 'save-sam') == text
 
 
 def test_secondary_and_unmapped_reads_do_not_count(tmp_path: Path) -> None:
@@ -163,3 +177,11 @@ def test_secondary_and_unmapped_reads_do_not_count(tmp_path: Path) -> None:
     assert 'g,1,1,ATG,1,1\n' in run_gene(tmp_path, reads, 'save-codfreq', '--gene', 'g:1-30')
     rows = aligner_sets.reads(run_gene(tmp_path, reads, 'save-sam'))
     assert [row[5] for row in rows] == ['9M6D15M'] * 3 + ['8M6D16M'] * 2
+
+
+def test_bam_file(tmp_path: Path) -> None:
+    (tmp_path / 'reads.bam').write_bytes(gzip.compress(b'BAM\1'))
+    (tmp_path / 'ref.fa').write_text(f'>gene\n{GENE}\n')
+    files = ['-i', str(tmp_path / 'reads.bam'), '-o', str(tmp_path / 'out.sam'), '-r', str(tmp_path / 'ref.fa')]
+    with pytest.raises(InputError, match='The input is not SAM'):
+        cli(['-q', '-f', 'SAM', *files, 'codon-alignment', '1', '30', 'save-sam'], standalone_mode=False)

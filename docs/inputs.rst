@@ -43,9 +43,7 @@ PAF
   ``--eqx`` is fine. ``paftools.js sam2paf`` makes a PAF file of any SAM file.
 - The names in the PAF file are those of the sequences, up to the first space. If none of them
   is, they can also be the numbers of the sequences in the file.
-- Several sequences can have the same name, as long as the PAF file is in the order in which the
-  aligner wrote it. post-align then finds the lines of each sequence by its length, the number of
-  matches and the order. If a sorted file does not allow that, there is an error message.
+- Each sequence needs its own name. If names are repeated, use ``MINIMAP2``, which does not need them.
 - If the PAF file has alignments to several references, only those to the reference count.
 
 MSA
