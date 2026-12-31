@@ -36,13 +36,16 @@ const MAX_HAPLOTYPES: usize = 12;
 const BEYOND: usize = 100;
 /// A gap of this length is no sequencing error, or a haplotype that is too rare.
 const RARE_GAP: usize = 3;
+/// Even reads of 75 bases without a deletion of this length span its region.
+const LONG_GAP: usize = 48;
 /// Percentage of errors above which a read stays as it is: nobody can be sure that
 /// only its alignment is wrong.
 const MAX_ERRORS: usize = 15;
 /// Percentage of the reads that have to be good enough to change those of a region.
 const MIN_CLEAR: usize = 75;
 /// Reads that end soon after a region only count if there are few others: fewer
-/// than this percentage of them.
+/// than this percentage of them. The same for reads that do not have a long deletion:
+/// those that span the region only show it if they are not few of them.
 const MIN_LONG: usize = 10;
 /// Reads to check [`MIN_CLEAR`] with.
 const SAMPLE: usize = 500;
@@ -71,21 +74,26 @@ pub struct Region {
     end: usize,
     /// Sorted by position.
     gaps: Vec<Gap>,
+    /// Deletions, with the number of reads that clearly do not have them.
+    deletions: Vec<(Gap, usize)>,
 }
 
 /// Regions by position.
 pub fn regions(common: CommonGaps, ref_len: usize) -> Vec<Region> {
-    let mut gaps: Vec<Gap> = common.into_keys().collect();
+    let mut gaps: Vec<(Gap, usize)> = common.into_iter().collect();
     gaps.sort_unstable();
     let mut regions: Vec<Region> = Vec::new();
-    for gap in gaps {
+    for (gap, others) in gaps {
         let end = gap.0 + if gap.1 == b'D' { gap.2 } else { 0 };
         match regions.last_mut() {
             Some(last) if gap.0 <= last.end + DISTANCE => {
                 last.end = last.end.max(end);
                 last.gaps.push(gap);
             }
-            _ => regions.push(Region { start: gap.0, end, gaps: vec![gap] }),
+            _ => regions.push(Region { start: gap.0, end, gaps: vec![gap], deletions: Vec::new() }),
+        }
+        if gap.1 == b'D' {
+            regions.last_mut().unwrap().deletions.push((gap, others));
         }
     }
     // neighbors share the bases between them
@@ -221,7 +229,7 @@ impl<'a> Groups<'a> {
             if n_clear * 100 >= reads.sample.len() * MIN_CLEAR { haplotypes } else { Vec::new() }
         });
         let haplotypes = haplotypes.collect();
-        Aligner { regions: self.regions, haplotypes }
+        Aligner { refseq, regions: self.regions, haplotypes }
     }
 }
 
@@ -266,7 +274,16 @@ fn net_size(gaps: &[Gap]) -> isize {
 fn find_haplotypes(region: &Region, groups: HashMap<Vec<Gap>, Group>, refseq: &[u8]) -> Vec<Haplotype> {
     let total: usize = groups.values().map(|one| one.n).sum();
     let is_common = |one: &Group| one.n >= 2 && one.n * 100 >= total * COMMON_CODONS;
+    // Reads can be too short to span a long deletion if they do not have it
+    let n_without = |gap: &Gap| groups.iter().filter(|one| !one.0.contains(gap)).map(|one| one.1.n).sum::<usize>();
+    let hidden = region.deletions.iter().filter(|(gap, others)| n_without(gap) * 100 < others * MIN_LONG);
+    let hidden = hidden.filter(|one| one.0 .2 > LONG_GAP).map(|one| one.1).max().unwrap_or(0);
     let mut groups: Vec<_> = groups.into_iter().filter(|(_, one)| is_common(one)).collect();
+    if !groups.is_empty() && hidden >= 2 && hidden * 100 >= (total + hidden) * COMMON_CODONS {
+        // nobody knows their consensus
+        let columns = vec![[0; 4]; region.end - region.start];
+        groups.push((Vec::new(), Group { n: hidden, columns }));
+    }
     groups.sort_unstable_by(|a, b| b.1.n.cmp(&a.1.n).then_with(|| a.0.cmp(&b.0)));
     let mut results: Vec<Haplotype> = Vec::new();
     for (i, (gaps, group)) in groups.into_iter().enumerate() {
@@ -496,6 +513,7 @@ fn align(
 
 /// Aligns reads to the haplotypes.
 pub struct Aligner<'a> {
+    refseq: &'a [u8],
     regions: &'a [Region],
     haplotypes: Vec<Vec<Haplotype>>,
 }
@@ -515,7 +533,7 @@ impl Aligner<'_> {
             let (region, haplotypes) = (&self.regions[idx], &self.haplotypes[idx][..]);
             let has_overlap = region.start < end && region.end > now.0;
             if has_overlap && !haplotypes.is_empty() {
-                if let Some(new) = align_region(region, haplotypes, now.0, &now.1, &seq) {
+                if let Some(new) = align_region(self.refseq, region, haplotypes, now.0, &now.1, &seq) {
                     now = new;
                 }
             }
@@ -538,6 +556,7 @@ impl Aligner<'_> {
 
 /// Align the part of a read in a region to the best haplotype.
 fn align_region(
+    refseq: &[u8],
     region: &Region,
     haplotypes: &[Haplotype],
     start: usize,
@@ -565,7 +584,8 @@ fn align_region(
     }
     let range = from.map_or(0, |cut| cut.seq_idx)..to.map_or(seq.len(), |cut| cut.seq_idx);
     let is_free = (from.is_none(), to.is_none());
-    let (bases, kept) = align_end(&seq[range], haplotypes, is_free, start, cigar, region)?;
+    let old_score = score_of(refseq, start, cigar, seq, &range);
+    let (bases, kept) = align_end(&seq[range], haplotypes, is_free, start, cigar, region, old_score)?;
     Some(replace(start, cigar, region, (from, to), &bases, kept))
 }
 
@@ -601,8 +621,37 @@ fn align_spanning(read: &[u8], haplotypes: &[Haplotype]) -> Option<Vec<Option<Ba
     (!has_rare_gap && fit.is_clear(read, one)).then(|| fit.bases(one, read.len()))
 }
 
+/// Score of a part of a read in its present alignment, like that of [`align`]
+/// but without [`END_BONUS`].
+fn score_of(
+    refseq: &[u8],
+    start: usize,
+    cigar: &[(usize, u8)],
+    seq: &[u8],
+    range: &Range<usize>,
+) -> i32 {
+    let (mut ref_idx, mut seq_idx) = (start, 0);
+    let mut score = 0;
+    for &(len, op) in cigar {
+        match op {
+            b'M' => {
+                let part = range.start.max(seq_idx)..range.end.min(seq_idx + len);
+                let is_match = |i: usize| seq[i] == refseq[ref_idx + i - seq_idx].to_ascii_uppercase();
+                score += part.map(|i| if is_match(i) { MATCH } else { MISMATCH }).sum::<i32>();
+            }
+            b'I' | b'D' if range.start < seq_idx && seq_idx < range.end => score += OPEN + EXTEND * len as i32,
+            _ => {}
+        }
+        seq_idx += if in_read(op) { len } else { 0 };
+        ref_idx += if in_ref(op) { len } else { 0 };
+    }
+    score
+}
+
 /// Align a part of a read with one or both ends of the read (`is_free`). Also
-/// returns the part that is the same in all haplotypes that fit.
+/// returns the part that is the same in all haplotypes that fit. `None` if the
+/// present alignment is clearly better: the reads that span the region can all have a
+/// gap that this one does not have.
 fn align_end(
     read: &[u8],
     haplotypes: &[Haplotype],
@@ -610,6 +659,7 @@ fn align_end(
     start: usize,
     cigar: &[(usize, u8)],
     region: &Region,
+    old_score: i32,
 ) -> Option<(Vec<Option<Base>>, Range<usize>)> {
     let mut pos = start;
     let mut gaps = 0;
@@ -643,7 +693,7 @@ fn align_end(
     // the first one if several are the best
     fits.sort_by(|a, b| b.0.total_cmp(&a.0));
     let (_, best, one) = fits.first()?;
-    if !best.is_clear(read, one) {
+    if best.score + CLEAR <= old_score || !best.is_clear(read, one) {
         return None;
     }
     let bases = best.bases(one, read.len());

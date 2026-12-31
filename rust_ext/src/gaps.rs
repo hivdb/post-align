@@ -6,7 +6,8 @@ use std::collections::HashMap;
 pub type Cigar = Vec<(usize, u8)>;
 /// Number of reference bases before the gap, `I` or `D`, length.
 pub type Gap = (usize, u8, usize);
-/// Gaps with the percentage of the reads that have them.
+/// Gaps with the number of reads that clearly do not have them. For a deletion, these are
+/// the reads with some of its bases, also those that do not span it.
 pub type CommonGaps = HashMap<Gap, usize>;
 
 /// Common gaps of whole codons can be variants of a part of the sample.
@@ -76,13 +77,18 @@ impl GapCounts {
             spanning.push(depth);
             depth += starts;
         }
-        let percentage = |(gap, n): (Gap, usize)| (gap, n * 100 / spanning[gap.0].max(n));
+        // More reads can be inside a deletion than on its border, if the sample is a
+        // mixture of amplicons.
+        let others = |(gap, n): (Gap, usize)| {
+            let end = if gap.1 == b'D' { gap.0 + gap.2 } else { gap.0 };
+            (gap, n, spanning[gap.0..=end].iter().max().unwrap().saturating_sub(n))
+        };
         let errors = Errors::new(&self.gaps);
-        let is_common = |(gap, percentage): &(Gap, usize)| {
-            *percentage >= if gap.2 % 3 == 0 { COMMON_CODONS } else { COMMON_FRAMESHIFT }
+        let is_common = |&(gap, n, others): &(Gap, usize, usize)| {
+            n * 100 >= (n + others) * if gap.2 % 3 == 0 { COMMON_CODONS } else { COMMON_FRAMESHIFT }
         };
         let gaps = self.gaps.iter().map(|(gap, n)| (*gap, *n)).filter(|&(gap, n)| n >= 2 && !errors.explain(gap, n));
-        gaps.map(percentage).filter(is_common).collect()
+        gaps.map(others).filter(is_common).map(|(gap, _, others)| (gap, others)).collect()
     }
 }
 

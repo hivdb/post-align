@@ -9,6 +9,14 @@
   sequence is wanted. It has the options of `save-sam`, and it does in Rust what codfreq
   did in Python, with the same results.
 
+### Fixed
+
+- `--compare-reads`: a long deletion in a few reads made all reads that begin or end
+  inside it look like reads with the deletion, if only few reads were at its border
+  (amplicons), or if the others were too short to span it. The deletion is now
+  compared with all reads that have some of its bases, reads without it count even if
+  none of them spans it, and a read keeps an alignment that is clearly better.
+
 ## 0.2.1
 
 ### Added
