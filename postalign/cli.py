@@ -110,6 +110,14 @@ def seqs_prior_alignment_callback(ctx: click.Context, param: click.Option, value
     type=str,
     help=('More options for minimap2 (when -f is MINIMAP2)'),
 )
+@click.option(
+    '--fix-misassembly/--no-fix-misassembly',
+    default=False,
+    help=(
+        'Before the alignment, repair sequences of which parts are reverse complements or in the '
+        'wrong order (when -f is MINIMAP2)'
+    ),
+)
 def cli(
     input_alignment: TextIO,
     seqs_prior_alignment: TextIO | None,
@@ -120,6 +128,7 @@ def cli(
     verbose: bool,
     enable_profile: bool,
     minimap2_opts: str,
+    fix_misassembly: bool,
 ) -> None:
     """Refine an alignment.
 
@@ -179,6 +188,7 @@ def process_pipeline(
     verbose: bool,
     enable_profile: bool,
     minimap2_opts: str,
+    fix_misassembly: bool,
 ) -> None:
     """Load the input, run the processors, and write the output.
 
@@ -192,6 +202,7 @@ def process_pipeline(
     :param verbose: print the number of reads (SAM only)
     :param enable_profile: print the profile of the run
     :param minimap2_opts: more options for minimap2, separated by spaces
+    :param fix_misassembly: repair parts in the wrong direction or order before the alignment
     :raises click.ClickException: if options do not fit together
     """
     seqtype: type[NAPosition] = NAPosition
@@ -228,6 +239,7 @@ def process_pipeline(
             seqtype,
             messages,
             minimap2_execute=minimap2_execute,
+            fix_misassembly=fix_misassembly,
         )
     else:
         raise click.ClickException(f'Unsupport alignment format: {alignment_format}')

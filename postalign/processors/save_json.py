@@ -8,7 +8,7 @@ import postalign_rs
 from more_itertools import chunked
 
 from ..cli import cli
-from ..models import Message, PositionFlag, RefSeqPair, Sequence
+from ..models import JSONMessage, Message, PositionFlag, RefSeqPair, Sequence
 from ..processor import Processor, output_processor
 
 
@@ -51,7 +51,7 @@ def gene_range_tuples_callback(
     return tuples
 
 
-def dump_fields(fields: dict[str, str | list[list[str]] | list[dict[str, str]]]) -> str:
+def dump_fields(fields: dict[str, str | list[list[str]] | list[JSONMessage]]) -> str:
     """Dump the fields of a JSON object, without its braces, as part of a list"""
     lines: list[str] = orjson.dumps(fields, option=orjson.OPT_INDENT_2).decode('ASCII').split('\n')
     return '\n'.join(f'  {line}' for line in lines[1:-1])

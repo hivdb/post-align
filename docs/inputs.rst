@@ -22,13 +22,26 @@ Input formats
      - FASTA file
 
 If the FASTA file of the reference has several sequences, the first one is the reference.
-Alignments to the reverse strand are not used in ``MINIMAP2`` and ``PAF``.
+Alignments to the reverse strand are not used in ``MINIMAP2`` and ``PAF``, except with
+``--fix-misassembly``.
 
 MINIMAP2
 --------
 
 post-align runs minimap2 itself. ``--minimap2-opts`` adds options, for example
 ``--minimap2-opts '-x asm20'``.
+
+Some sequences are joined from several fragments in a wrong way: one fragment is still a reverse
+complement, or the order is wrong. ``--fix-misassembly`` finds and repairs such sequences before the
+alignment. It runs minimap2 one more time, with strict options and for both strands.
+
+- A sequence that is a reverse complement as a whole is turned around too.
+- All positions in the output are those of the repaired sequence. ``Messages`` of ``save-json`` says
+  what was changed, see :ref:`json-output`.
+- Parts need about 100 bases. A shorter one, or one that is very different from the reference, may
+  stay as it is.
+- Do not use it if the order can differ for a good reason, such as circular genomes that do not begin
+  at the same base as the reference.
 
 PAF
 ---
